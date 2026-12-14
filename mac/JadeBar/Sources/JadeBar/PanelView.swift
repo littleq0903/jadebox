@@ -30,6 +30,7 @@ struct PanelView: View {
         }
         .frame(width: 340)
         .background(Theme.panel)
+        .background(TopPin())
         .environment(\.colorScheme, .dark)
         .animation(.easeOut(duration: 0.2), value: phase)
     }
@@ -541,4 +542,36 @@ struct RowButton<Label: View>: View {
         .buttonStyle(.plain)
         .onHover { hover.on = $0 }
     }
+}
+
+/// MenuBarExtra's window keeps its bottom edge when its content shrinks, so the panel slides down away from the
+/// menu bar (after a cancel or delete removes rows). This keeps the top edge where the system put it on opening.
+struct TopPin: NSViewRepresentable {
+    final class PinView: NSView {
+        private var top: CGFloat?
+        private var tokens: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            tokens.forEach(NotificationCenter.default.removeObserver)
+            tokens = []
+            guard let w = window else { return }
+            top = w.frame.maxY
+            let nc = NotificationCenter.default
+            tokens.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.top = w.frame.maxY }
+            })
+            tokens.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let top = self?.top, abs(w.frame.maxY - top) > 0.5 else { return }
+                    w.setFrameOrigin(NSPoint(x: w.frame.minX, y: top - w.frame.height))
+                }
+            })
+        }
+
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+    }
+
+    func makeNSView(context: Context) -> PinView { PinView() }
+    func updateNSView(_ nsView: PinView, context: Context) {}
 }
