@@ -62,7 +62,7 @@ struct BoxList: Decodable {
 /// This Mac's tailnet state, from `jadebox tailscale`: the account boxes join under and the
 /// credential `create` will use for them (auth key, OAuth client, or a browser login per box).
 struct TailscaleInfo: Decodable, Equatable {
-    var account: String?    // login name, e.g. you@example.com
+    var account: String?    // login name of the tailnet account, e.g. you@example.com
     var tailnet: String?
     var host: String?
     var state: String?      // tailscale BackendState: "Running", "Stopped", …
