@@ -30,12 +30,31 @@ authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_
 box_json() { instabox get "$BOX_NAME" --json 2>/dev/null; }
 
 cmd_set_authkey() {
-    say "paste a reusable Tailscale auth key (tskey-auth-...) when asked; it is not echoed"
-    # -w as the last option makes security prompt for the value, so it never appears in argv.
-    security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w ||
-        die "could not save to Keychain"
+    if [ "${1:-}" = "--stdin" ]; then
+        # From JadeBar: one line on stdin. security -i reads its command from stdin, keeping the key out of argv.
+        local key; IFS= read -r key || true
+        printf '%s' "$key" | grep -Eq '^tskey-[A-Za-z0-9-]+$' || die "not a Tailscale auth key (tskey-...)"
+        printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$key" |
+            security -i >/dev/null || die "could not save to Keychain"
+    else
+        say "paste a reusable Tailscale auth key (tskey-auth-...) when asked; it is not echoed"
+        # -w as the last option makes security prompt for the value, so it never appears in argv.
+        security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w ||
+            die "could not save to Keychain"
+    fi
     case "$(authkey)" in tskey-*) ;; *) die "saved value does not look like a Tailscale auth key" ;; esac
-    say "saved to Keychain ($KEYCHAIN_SERVICE / $KEYCHAIN_ACCOUNT)"
+    say "Tailscale auth key saved to Keychain"
+}
+
+has_authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" >/dev/null 2>&1; }
+
+# omp state: "absent" (no omp config), "on" (default is jade), "off"
+omp_state() {
+    [ -f "$HOME/.omp/agent/config.yml" ] || { echo absent; return; }
+    case "$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$HOME/.omp/agent/config.yml" | head -1)" in
+        jade/*) echo on ;;
+        *) echo off ;;
+    esac
 }
 
 tailscale_up() {
@@ -187,7 +206,8 @@ cmd_status() {
         --arg runStartedAt "$runstart" --arg hourly "$HOURLY_USD" --arg endpoint "$ep" \
         --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
-        --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" '
+        --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
+        --argjson authKey "$(has_authkey && echo true || echo false)" --arg omp "$(omp_state)" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
         {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
@@ -198,7 +218,7 @@ cmd_status() {
          setupLine: (if $setupLine == "" then null else $setupLine end),
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
-         oomKills: ($oom | num)}')
+         oomKills: ($oom | num), authKey: $authKey, omp: $omp}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
                (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
@@ -302,7 +322,7 @@ PY
 usage() {
     cat >&2 <<EOF
 usage: jadebox <command>
-  set-authkey        store a reusable Tailscale auth key in Keychain
+  set-authkey [--stdin]  store a reusable Tailscale auth key in Keychain
   create             new box: CUDA, Tailscale, SSH key, jade at ${QWEN4_MAX_CTX} ctx (setup runs in background)
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node
@@ -317,7 +337,7 @@ EOF
 }
 
 case "${1:-}" in
-    set-authkey) cmd_set_authkey ;;
+    set-authkey) shift; cmd_set_authkey "$@" ;;
     create) cmd_create ;;
     start) cmd_start ;;
     stop) cmd_stop ;;

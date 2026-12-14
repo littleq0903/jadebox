@@ -20,29 +20,22 @@ shows its state and endpoint and starts, stops, creates and deletes it.
 
 ## Set up
 
-1. Make a **reusable** auth key in the Tailscale admin console (Settings → Keys) and store it in Keychain:
-
-   ```bash
-   bin/jadebox set-authkey
-   ```
-
-2. Build and open the menu bar app:
+1. Build and open the menu bar app:
 
    ```bash
    mac/build.sh
    ```
 
+2. Make a **reusable** auth key in the Tailscale admin console (Settings → Keys) and paste it into the key field
+   JadeBar shows (later: ⋯ → Tailscale Auth Key…). It goes to Keychain. From a terminal: `bin/jadebox set-authkey`.
+
 3. Click **Create** in the menu bar (or `bin/jadebox create`). It waits for a free RTX 5090, installs CUDA 13 and
    Tailscale, adds `~/.ssh/id_ed25519.pub`, then runs jade's `./setup.sh --service` in the background: build,
    ~37 GB of weights, first load. Expect tens of minutes the first time; `bin/jadebox logs` follows it.
 
-4. When the icon turns green, point clients at the endpoint. To make it omp's default model:
-
-   ```bash
-   bin/jadebox omp
-   ```
-
-   (`bin/jadebox omp off` restores the previous default; both omp files are backed up before each change.)
+4. When the icon turns green, point clients at the endpoint. The **omp default** switch in JadeBar makes jade omp's
+   default model; switched on before setup finishes, it applies once the endpoint is up. Off restores the previous
+   default. From a terminal: `bin/jadebox omp` / `bin/jadebox omp off`. Both omp files are backed up before each change.
 
 ## Daily use
 

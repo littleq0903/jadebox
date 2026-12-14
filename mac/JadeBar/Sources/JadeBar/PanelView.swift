@@ -9,7 +9,9 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            if model.needsKey { keyRow }
             if let ep = s?.endpoint, phase.isUp { endpoint(ep) }
+            if s?.omp != nil, s?.omp != "absent" { ompRow }
             if phase == .ready { stats }
             if let line = model.busyLine ?? (phase.isTransitional ? s?.setupLine : nil) { progress(line) }
             if let err = model.lastError { errorView(err) }
@@ -80,6 +82,32 @@ struct PanelView: View {
             .buttonStyle(.borderless)
             .help("Copy")
         }
+    }
+
+    // MARK: auth key / omp
+
+    private var keyRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "key.fill").foregroundStyle(.secondary).frame(width: 16)
+            SecureField("Tailscale auth key", text: $model.keyDraft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { model.saveKey() }
+            Button("Save") { model.saveKey() }
+                .disabled(!model.keyDraft.hasPrefix("tskey-"))
+            if model.editingKey, s?.authKey == true {
+                Button { model.editingKey = false; model.keyDraft = "" } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private var ompRow: some View {
+        Toggle(isOn: Binding(get: { model.ompOn }, set: { model.setOmp($0) })) {
+            Label("omp default", systemImage: "terminal")
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .help(s?.endpoint == nil ? "Switches omp to jade once the endpoint is up" : "omp's default model")
     }
 
     // MARK: stats
@@ -171,9 +199,7 @@ struct PanelView: View {
                 Menu {
                     Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
                                                             set: { _ in model.toggleLaunchAtLogin() }))
-                    Button("Make omp Default") { model.runQuiet(["omp"]) }
-                        .disabled(s?.endpoint == nil)
-                    Button("Restore omp Default") { model.runQuiet(["omp", "off"]) }
+                    Button("Tailscale Auth Key…") { model.editingKey = true }
                     Divider()
                     Button("Refresh") { Task { await model.refresh() } }
                     Divider()
@@ -189,7 +215,7 @@ struct PanelView: View {
         switch phase {
         case .absent:
             Button { model.create() } label: { Label("Create", systemImage: "plus") }
-                .buttonStyle(.borderedProminent).disabled(disabled)
+                .buttonStyle(.borderedProminent).disabled(disabled || s?.authKey != true)
         case _ where s?.state == "stopped":
             Button { model.start() } label: { Label("Start", systemImage: "play.fill") }
                 .buttonStyle(.borderedProminent).tint(.green).disabled(disabled)

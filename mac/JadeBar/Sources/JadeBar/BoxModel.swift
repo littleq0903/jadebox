@@ -22,6 +22,8 @@ struct BoxStatus: Decodable, Equatable {
     var sshHost: String?
     var sshUser: String?
     var oomKills: Int?
+    var authKey: Bool?
+    var omp: String?          // "absent", "on", "off"
 }
 
 enum Phase: String {
@@ -62,6 +64,36 @@ final class BoxModel: ObservableObject {
     @Published var lastError: String?
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var confirmDelete = false
+    @Published var editingKey = false
+    @Published var keyDraft = ""
+    /// omp should point at jade as soon as the endpoint is up (set when toggled on before that).
+    @Published var ompWanted = UserDefaults.standard.bool(forKey: "ompWanted") {
+        didSet { UserDefaults.standard.set(ompWanted, forKey: "ompWanted") }
+    }
+
+    var needsKey: Bool { status?.authKey == false || editingKey }
+    var ompOn: Bool { status?.omp == "on" || ompWanted }
+
+    func saveKey() {
+        let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let out = try? await Self.run(jadebox, ["set-authkey", "--stdin"], input: key + "\n")
+            if out?.code == 0 {
+                keyDraft = ""
+                editingKey = false
+                lastError = nil
+            } else {
+                lastError = out?.stderrTail ?? "Could not save the key"
+            }
+            await refresh()
+        }
+    }
+
+    func setOmp(_ on: Bool) {
+        ompWanted = on
+        if on, status?.endpoint != nil { runQuiet(["omp"]) }
+        if !on, status?.omp == "on" { runQuiet(["omp", "off"]) }
+    }
     @Published var copied: String?       // key of the row whose copy button shows a checkmark
 
     func flash(_ key: String) {
@@ -104,6 +136,7 @@ final class BoxModel: ObservableObject {
               let s = try? JSONDecoder().decode(BoxStatus.self, from: Data(out.stdout.utf8)) else { return }
         status = s
         let now = phase
+        if now == .ready, ompWanted, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
         if now == .ready, previousPhase.isTransitional { notify("\(s.box) is ready", s.endpoint ?? s.model) }
         if now == .error, previousPhase != .error { notify("\(s.box) needs attention", s.setupLine ?? "Setup failed") }
         previousPhase = now
@@ -145,6 +178,7 @@ final class BoxModel: ObservableObject {
             let out = try? await Self.run(jadebox, args)
             if out?.code != 0 { lastError = out?.stderrTail ?? "jadebox \(args.joined(separator: " ")) failed" }
             else if let line = out?.stderrTail { notify("JadeBar", line.replacingOccurrences(of: "==> ", with: "")) }
+            await refresh()
         }
     }
 
@@ -190,6 +224,7 @@ final class BoxModel: ObservableObject {
     }
 
     nonisolated static func run(_ exe: String, _ args: [String],
+                                input: String? = nil,
                                 onLine: (@Sendable (String) -> Void)? = nil) async throws -> Output {
         try await withCheckedThrowingContinuation { cont in
             let p = Process()
@@ -209,7 +244,15 @@ final class BoxModel: ObservableObject {
                 let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 cont.resume(returning: Output(code: proc.terminationStatus, stdout: stdout, stderrTail: errBuf.last))
             }
-            do { try p.run() } catch { cont.resume(throwing: error) }
+            let inPipe = input.map { _ in Pipe() }
+            if let inPipe { p.standardInput = inPipe }
+            do {
+                try p.run()
+                if let inPipe, let input {
+                    inPipe.fileHandleForWriting.write(Data(input.utf8))
+                    try? inPipe.fileHandleForWriting.close()
+                }
+            } catch { cont.resume(throwing: error) }
         }
     }
 }
