@@ -25,6 +25,34 @@ struct BoxStatus: Decodable, Equatable {
     var tsKey: String?        // "none" (browser login), "authkey", "oauth"
     var omp: String?          // "absent", "on", "off"
     var queuePosition: Int?   // place in line for a free GPU
+    var gpuTitle: String?
+    var setupStalled: Bool?   // create/resume died before setup finished
+}
+
+/// One row of `jadebox ls --json`.
+struct BoxSummary: Decodable, Equatable, Identifiable {
+    var box: String
+    var gpu: String
+    var gpuTitle: String
+    var state: String
+    var phase: String
+    var hourlyUSD: Double
+    var queuePosition: Int?
+    var id: String { box }
+}
+
+struct BoxList: Decodable {
+    var current: String?
+    var boxes: [BoxSummary]
+}
+
+/// One row of `jadebox gpus`.
+struct GpuOption: Decodable, Equatable, Identifiable {
+    var gpu: String
+    var title: String
+    var vram: String
+    var hourlyUSD: Double
+    var id: String { gpu }
 }
 
 enum Phase: String {
@@ -61,20 +89,35 @@ enum Phase: String {
 @MainActor
 final class BoxModel: ObservableObject {
     @Published var status: BoxStatus?
-    @Published var busy: String?          // action in progress, e.g. "Creating"
-    @Published var busyLine: String?      // last stderr line of that action
+    @Published var boxes: [BoxSummary] = []
+    @Published var gpus: [GpuOption] = []
+    @Published var showBoxes = false
+    /// Box the panel shows; every command gets `--box` it.
+    @Published var selected: String? = UserDefaults.standard.string(forKey: "box") {
+        didSet {
+            UserDefaults.standard.set(selected, forKey: "box")
+            if selected != oldValue { switched() }
+        }
+    }
+    @Published var busyByBox: [String: String] = [:]   // box -> action in progress, e.g. "Creating"
+    @Published var lineByBox: [String: String] = [:]   // box -> last stderr line of that action
     @Published var lastError: String?
+    private var cancelled: Set<String> = []
+    private var resumeTried: Set<String> = []
+
+    var busy: String? { selected.flatMap { busyByBox[$0] } }
+    var busyLine: String? { selected.flatMap { lineByBox[$0] } }
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var confirmDelete = false
     @Published var editingKey = false
     @Published var keyDraft = ""
-    /// omp should point at jade as soon as the endpoint is up (set when toggled on before that).
-    @Published var ompWanted = UserDefaults.standard.bool(forKey: "ompWanted") {
-        didSet { UserDefaults.standard.set(ompWanted, forKey: "ompWanted") }
+    /// Box omp should point at once its endpoint is up (set when toggled on before that).
+    @Published var ompBox = UserDefaults.standard.string(forKey: "ompBox") {
+        didSet { UserDefaults.standard.set(ompBox, forKey: "ompBox") }
     }
 
     var needsKey: Bool { editingKey }
-    var ompOn: Bool { status?.omp == "on" || ompWanted }
+    var ompOn: Bool { status?.omp == "on" || (ompBox != nil && ompBox == selected) }
 
     func saveKey() {
         let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -92,7 +135,7 @@ final class BoxModel: ObservableObject {
     }
 
     func setOmp(_ on: Bool) {
-        ompWanted = on
+        ompBox = on ? selected : nil
         if on, status?.endpoint != nil { runQuiet(["omp"]) }
         if !on, status?.omp == "on" { runQuiet(["omp", "off"]) }
     }
@@ -110,7 +153,7 @@ final class BoxModel: ObservableObject {
 
     private func loadLogs() {
         Task {
-            guard let out = try? await Self.run(jadebox, ["logs", "--tail", "40"]) else { return }
+            guard let out = try? await Self.run(jadebox, boxArgs(["logs", "--tail", "40"])) else { return }
             logLines = out.stdout
                 .replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
                 .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
@@ -137,7 +180,37 @@ final class BoxModel: ObservableObject {
 
     var phase: Phase {
         if busy != nil, status?.phase == "absent" || status?.phase == "stopped" { return .starting }
+        if boxes.isEmpty, busy == nil, status?.phase == nil || status?.phase == "absent" { return .absent }
         return Phase(rawValue: status?.phase ?? "unknown") ?? .unknown
+    }
+
+    /// `--box NAME` for the selected box.
+    private func boxArgs(_ args: [String], box: String? = nil) -> [String] {
+        guard let b = box ?? selected else { return args }
+        return ["--box", b] + args
+    }
+
+    private func switched() {
+        status = nil
+        decodeHistory = []; prefillHistory = []; lastTokens = nil
+        previousPhase = .unknown; previousState = nil
+        logLines = []
+        confirmDelete = false
+        Task { await refresh() }
+    }
+
+    func select(_ box: String) {
+        selected = box
+        showBoxes = false
+    }
+
+    /// jade-5090, jade-pro6000, then -2, -3, ... (the same names jadebox picks).
+    private func newName(_ gpu: String) -> String {
+        let base = "jade-" + (gpu.hasPrefix("rtx") ? String(gpu.dropFirst(3)) : gpu)
+        let taken = Set(boxes.map(\.box)).union(busyByBox.keys)
+        var name = base, n = 1
+        while taken.contains(name) { n += 1; name = "\(base)-\(n)" }
+        return name
     }
 
     let jadebox: String
@@ -162,9 +235,14 @@ final class BoxModel: ObservableObject {
     }
 
     /// Static model for `JadeBar --snapshot` (design QA renders without a box).
-    init(preview: BoxStatus, decode: [Double] = [], prefill: [Double] = []) {
+    init(preview: BoxStatus, decode: [Double] = [], prefill: [Double] = [],
+         boxes: [BoxSummary] = [], gpus: [GpuOption] = [], showBoxes: Bool = false) {
         jadebox = "jadebox"
+        selected = boxes.isEmpty ? nil : preview.box
         status = preview
+        self.boxes = boxes
+        self.gpus = gpus
+        self.showBoxes = showBoxes
         decodeHistory = decode
         prefillHistory = prefill
     }
@@ -174,20 +252,39 @@ final class BoxModel: ObservableObject {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                let fast = (self?.phase.isTransitional ?? false) || self?.busy != nil
+                let fast = (self?.phase.isTransitional ?? false) || !(self?.busyByBox.isEmpty ?? true)
                 try? await Task.sleep(for: .seconds(fast ? 5 : 15))
             }
         }
     }
 
     func refresh() async {
-        guard let out = try? await Self.run(jadebox, ["status", "--json"]), out.code == 0,
-              let s = try? JSONDecoder().decode(BoxStatus.self, from: Data(out.stdout.utf8)) else { return }
+        if gpus.isEmpty, let out = try? await Self.run(jadebox, ["gpus"]), out.code == 0 {
+            gpus = (try? JSONDecoder().decode([GpuOption].self, from: Data(out.stdout.utf8))) ?? []
+        }
+        if let out = try? await Self.run(jadebox, ["ls", "--json"]), out.code == 0,
+           let list = try? JSONDecoder().decode(BoxList.self, from: Data(out.stdout.utf8)) {
+            boxes = list.boxes
+            let names = Set(list.boxes.map(\.box)).union(busyByBox.keys)
+            if selected == nil || !names.contains(selected!) {
+                let next = list.current.flatMap { names.contains($0) ? $0 : nil } ?? list.boxes.first?.box
+                if next != selected { selected = next; return }   // switched() refreshes again
+            }
+        }
+        let asked = selected
+        guard let out = try? await Self.run(jadebox, boxArgs(["status", "--json"])), out.code == 0,
+              let s = try? JSONDecoder().decode(BoxStatus.self, from: Data(out.stdout.utf8)),
+              asked == selected else { return }
         status = s
         let now = phase
+        // a create or resume died (JadeBar restarted, Mac slept): pick setup up again, once per box
+        if s.setupStalled == true, busyByBox[s.box] == nil, !resumeTried.contains(s.box) {
+            resumeTried.insert(s.box)
+            perform("Setting up", ["resume"])
+        }
         record(s)
         if logsOpen { loadLogs() }
-        if now == .ready, ompWanted, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
+        if now == .ready, ompBox == s.box, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
         if now == .ready, previousPhase.isTransitional {
             play("Hero")
             notify("\(s.box) is ready", s.endpoint ?? s.model)
@@ -208,24 +305,46 @@ final class BoxModel: ObservableObject {
 
     func start() { perform("Starting", ["start"]) }
     func stop() { perform("Stopping", ["stop"]) }
-    func create() { perform("Creating", ["create"]) }
     func delete() { perform("Deleting", ["delete", "--yes"]) }
 
-    private func perform(_ label: String, _ args: [String]) {
-        guard busy == nil else { return }
-        busy = label
-        busyLine = nil
-        lastError = nil
+    func create(gpu: String) {
+        let name = newName(gpu)
+        showBoxes = false
+        resumeTried.remove(name)
+        perform("Creating", ["create", "--gpu", gpu, "--name", name], box: name)
+        selected = name
+    }
+
+    /// Leaves the GPU queue. The create waiting on it is stopped by jadebox; its failure is expected.
+    func cancelQueue() {
+        guard let box = selected else { return }
+        cancelled.insert(box)
         Task { [weak self] in
             guard let self else { return }
-            let result = try? await Self.run(jadebox, args) { [weak self] line in
-                Task { @MainActor in self?.busyLine = line }
+            let out = try? await Self.run(jadebox, boxArgs(["cancel"], box: box))
+            if out?.code != 0 { lastError = out?.stderrTail ?? "Cancel failed" }
+            busyByBox[box] = nil
+            lineByBox[box] = nil
+            await refresh()
+        }
+    }
+
+    private func perform(_ label: String, _ args: [String], box: String? = nil) {
+        guard let box = box ?? selected, busyByBox[box] == nil else { return }
+        busyByBox[box] = label
+        lineByBox[box] = nil
+        lastError = nil
+        cancelled.remove(box)
+        Task { [weak self] in
+            guard let self else { return }
+            let result = try? await Self.run(jadebox, boxArgs(args, box: box)) { [weak self] line in
+                Task { @MainActor in self?.lineByBox[box] = line }
             }
-            if result?.code != 0 {
+            if result?.code != 0, !cancelled.contains(box) {
                 lastError = result?.stderrTail ?? "\(label) failed"
             }
-            busy = nil
-            busyLine = nil
+            busyByBox[box] = nil
+            lineByBox[box] = nil
             await refresh()
         }
     }
@@ -237,7 +356,7 @@ final class BoxModel: ObservableObject {
 
     func runQuiet(_ args: [String]) {
         Task {
-            let out = try? await Self.run(jadebox, args)
+            let out = try? await Self.run(jadebox, boxArgs(args))
             if out?.code != 0 { lastError = out?.stderrTail ?? "jadebox \(args.joined(separator: " ")) failed" }
             else if let line = out?.stderrTail { notify("JadeBar", line.replacingOccurrences(of: "==> ", with: "")) }
             await refresh()
@@ -248,7 +367,7 @@ final class BoxModel: ObservableObject {
 
     func copyPiConfig() {
         Task {
-            if let out = try? await Self.run(jadebox, ["pi-config"]), out.code == 0 { copy(out.stdout) }
+            if let out = try? await Self.run(jadebox, boxArgs(["pi-config"])), out.code == 0 { copy(out.stdout) }
         }
     }
 
@@ -258,7 +377,8 @@ final class BoxModel: ObservableObject {
     }
 
     func openInTerminal(_ sub: String) {
-        let cmd = "'\(jadebox)' \(sub)".replacingOccurrences(of: "\"", with: "\\\"")
+        let box = selected.map { " --box '\($0)'" } ?? ""
+        let cmd = "'\(jadebox)'\(box) \(sub)".replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
         tell application "Terminal"
             activate

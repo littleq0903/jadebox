@@ -13,7 +13,8 @@ only while it runs.
 
 ## Features
 
-- **One-click GPU**: creates, starts, stops and deletes an instabox RTX 5090 box; waits in line when none is free.
+- **One-click GPU**: creates, starts, stops and deletes instabox GPU boxes, an RTX 5090 ($1.10/h) or an RTX PRO 6000
+  ($3.19/h); waits in line when none is free, and can leave the line. Several boxes at once, each remembered by name.
 - **Fast and long**: jade's 5090 reference setup, ~500–1200 tokens/s decode, tens of thousands of prompt tokens/s,
   **1M-token context** (K/V int8 past 256K, 4-bit past 512K).
 - **OpenAI-compatible**: `/v1/chat/completions` with streaming, tool calls and `reasoning_effort`; works with the
@@ -76,7 +77,11 @@ curl https://jade-5090.<tailnet>.ts.net/v1/chat/completions -H 'Content-Type: ap
 Everything JadeBar does goes through `bin/jadebox`:
 
 ```bash
-bin/jadebox create            # new box, full setup (background), joins your tailnet
+bin/jadebox create [--gpu G]  # new box (rtx5090 or pro6000), full setup (background), joins your tailnet
+bin/jadebox ls                # boxes this Mac knows; * marks the default
+bin/jadebox use NAME          # make NAME the default box (or pass --box NAME to any command)
+bin/jadebox cancel            # stop waiting in line for a GPU (a queued create is deleted)
+bin/jadebox resume            # finish a create that was interrupted
 bin/jadebox start | stop      # boot / shut down; disks and weights stay
 bin/jadebox status [--json]   # state, endpoint, last tok/s, uptime, session cost
 bin/jadebox logs              # follow setup, else jade's journal
@@ -93,8 +98,8 @@ Defaults live in [config.env](config.env). Put your own values in `config.local.
 
 | Setting | Default | |
 |---|---|---|
-| `BOX_NAME`, `TS_HOSTNAME` | `jade-5090` | instabox box name and tailnet hostname |
-| `TEMPLATE`, `GPU` | `gpu-metal-inference`, `rtx5090` | instabox template and GPU type |
+| `GPU_PROFILES` | RTX 5090, RTX PRO 6000 | GPUs jade runs on: instabox type, template, $/h, title, VRAM |
+| `DEFAULT_GPU` | `rtx5090` | GPU for `create` without `--gpu`; boxes are named `jade-5090`, `jade-pro6000`, then `-2`, ... |
 | `GPU_QUEUE_TIMEOUT` | `30m` | how long to wait in line for a free GPU (up to 24h) |
 | `QWEN4_MAX_CTX` | `1048576` | context length (jade default 262144, max 2096128) |
 | `IDLE_STOP_MINUTES` | `60` | power off after this long idle; `0` never |

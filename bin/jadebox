@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# jadebox: run jade (Qwen4-35B-A3B) on an instabox RTX 5090, reachable over your tailnet.
+# jadebox: run jade (Qwen4-35B-A3B) on instabox GPU boxes (RTX 5090 or RTX PRO 6000), reachable over your tailnet.
 # The JadeBar menu bar app drives this script; everything works from a terminal too.
 set -uo pipefail
 
@@ -12,8 +12,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export INSTABOX_NO_UPDATE_CHECK=1
 STATE_DIR="$HOME/.config/instabox-llm"
-STATE="$STATE_DIR/$BOX_NAME.json"
 mkdir -p "$STATE_DIR"
+CURRENT_FILE="$STATE_DIR/current"
 
 die() { echo "jadebox: $*" >&2; exit 1; }
 say() { echo "==> $*" >&2; }
@@ -23,6 +23,41 @@ state_set() { # key value
     local cur='{}'
     [ -f "$STATE" ] && cur=$(cat "$STATE")
     printf '%s' "$cur" | jq --arg k "$1" --arg v "$2" '.[$k] = $v' >"$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# GPU profile field for $1 (instabox GPU type): 2 template, 3 $/h, 4 title, 5 VRAM.
+gpu_field() {
+    printf '%s\n' "$GPU_PROFILES" | awk -F'|' -v g="$1" -v i="$2" '$1 == g { print $i; exit }'
+}
+known_gpu() { [ -n "$(gpu_field "$1" 2)" ]; }
+
+# Points every per-box variable at box $1: state file, GPU profile, tailnet hostname.
+select_box() {
+    BOX_NAME=$1
+    STATE="$STATE_DIR/$BOX_NAME.json"
+    TS_HOSTNAME=$BOX_NAME
+    GPU=$(state_get gpu); [ -n "$GPU" ] || GPU=$DEFAULT_GPU
+    TEMPLATE=$(gpu_field "$GPU" 2)
+    HOURLY_USD=$(gpu_field "$GPU" 3)
+    GPU_TITLE=$(gpu_field "$GPU" 4)
+}
+
+# Boxes this Mac knows: one state file each.
+state_boxes() {
+    local f
+    for f in "$STATE_DIR"/*.json; do
+        [ -e "$f" ] || continue
+        f=${f##*/}; printf '%s\n' "${f%.json}"
+    done
+}
+
+pid_alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+
+# A create or resume for this box is running on this Mac.
+provisioning() {
+    pid_alive "$(state_get createPid)" && return 0
+    # a create started before createPid existed (one box only)
+    [ -z "$(state_get createPid)" ] && pgrep -f 'bin/jadebox create$' >/dev/null
 }
 
 authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null; }
@@ -67,10 +102,18 @@ key_kind() {
 omp_state() {
     [ -f "$HOME/.omp/agent/config.yml" ] || { echo absent; return; }
     case "$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$HOME/.omp/agent/config.yml" | head -1)" in
-        jade/*) echo on ;;
-        *) echo off ;;
+        jade/*) ;;
+        *) echo off; return ;;
     esac
+    local url ep
+    url=$(sed -n '/^  jade:/,/^  [^ ]/s/^    baseUrl: *//p' "$HOME/.omp/agent/models.yml" 2>/dev/null | head -1)
+    ep=$(state_get endpoint)
+    if [ -n "$ep" ] && [ "$url" = "$ep" ]; then echo on; else echo off; fi
 }
+
+# The omp default before jade took over, kept across boxes.
+OMP_PREV_FILE="$STATE_DIR/omp-previous-default"
+omp_prev_get() { cat "$OMP_PREV_FILE" 2>/dev/null || state_get ompPreviousDefault; }
 
 # Joins the box to the tailnet: OAuth client secret or auth key from Keychain (on stdin, never in argv),
 # else a browser login whose URL is opened on this Mac.
@@ -120,12 +163,64 @@ ts_running() {
         tr -d '\r\n')" = Running ]
 }
 
-cmd_create() {
-    box_json >/dev/null && die "$BOX_NAME already exists (jadebox delete first, or set BOX_NAME)"
-    [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
+# jade-5090, jade-pro6000, then jade-5090-2, ... (skipping names this Mac or instabox already has)
+free_name() {
+    local base="jade-${1#rtx}" n=1 name
+    name=$base
+    while [ -f "$STATE_DIR/$name.json" ] || instabox get "$name" --json >/dev/null 2>&1; do
+        n=$((n + 1)); name="$base-$n"
+    done
+    printf '%s' "$name"
+}
 
+cmd_create() {
+    local gpu=$DEFAULT_GPU name=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --gpu) gpu=$2; shift 2 ;;
+            --name) name=$2; shift 2 ;;
+            *) die "create: unknown option $1" ;;
+        esac
+    done
+    known_gpu "$gpu" || die "jade runs on: $(printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF {printf "%s ", $1}')"
+    [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
+    [ -n "$name" ] || name=$(free_name "$gpu")
+    instabox get "$name" --json >/dev/null 2>&1 && die "$name already exists"
+
+    rm -f "${STATE_DIR:?}/${name:?}.json"
+    select_box "$name"
+    state_set gpu "$gpu"
+    select_box "$name"
+    state_set phase creating
+    state_set createPid $$
+    printf '%s\n' "$BOX_NAME" >"$CURRENT_FILE"
+    say "creating $BOX_NAME ($GPU_TITLE, $TEMPLATE); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
+    instabox create --name "$BOX_NAME" --template "$TEMPLATE" --gpu "$GPU" \
+        --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 || {
+            # the box may still be in line or booting (create was interrupted): leave it to `jadebox resume`
+            box_json >/dev/null && die "create of $BOX_NAME interrupted: jadebox --box $BOX_NAME resume"
+            state_set phase failed; die "create failed"
+        }
+    provision
+}
+
+# Continues an interrupted create (JadeBar restarted, Mac slept): waits out the GPU queue, then provisions.
+cmd_resume() {
+    box_json >/dev/null || die "$BOX_NAME does not exist"
+    provisioning && die "setup of $BOX_NAME is already running"
+    state_set createPid $$
+    if [ "$(box_json | jq -r '.queue.state // empty')" = queued ]; then
+        say "$BOX_NAME is waiting in line for a GPU"
+        instabox wait "$BOX_NAME" >&2 || { state_set phase failed; die "no GPU before the queue timed out"; }
+    fi
+    [ "$(box_json | jq -r .state)" = running ] || instabox start "$BOX_NAME" >&2 || die "could not start $BOX_NAME"
+    provision
+}
+
+# Steps after the box runs. Each one is safe to repeat.
+provision() {
     local tmp; tmp=$(mktemp -d)
-    trap 'rm -rf "$tmp"' EXIT
+    trap 'rm -rf "${tmp:?}"' EXIT
     mkdir "$tmp/jadebox"
     cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
@@ -134,13 +229,6 @@ cmd_create() {
             printf '%s=%q\n' "$v" "${!v}"
         done
     } >"$tmp/jadebox/box.env"
-
-    rm -f "$STATE"
-    state_set phase creating
-    say "creating $BOX_NAME ($TEMPLATE, $GPU); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
-    instabox create --name "$BOX_NAME" --template "$TEMPLATE" --gpu "$GPU" \
-        --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 ||
-        { state_set phase failed; die "create failed"; }
 
     say "uploading bootstrap"
     instabox push "$BOX_NAME" "$tmp/jadebox" /data/home/jadebox >&2 || die "push failed"
@@ -152,8 +240,10 @@ cmd_create() {
     instabox ssh "$BOX_NAME" -- 'bash ~/jadebox/bootstrap.sh base' >&2 ||
         { state_set phase failed; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
 
-    say "joining tailnet as $TS_HOSTNAME"
-    tailscale_up || { state_set phase failed; die "tailscale up failed"; }
+    if ts_running; then say "$TS_HOSTNAME is already on the tailnet"; else
+        say "joining tailnet as $TS_HOSTNAME"
+        tailscale_up || { state_set phase failed; die "tailscale up failed"; }
+    fi
 
     say "starting jade setup in the background (build + ~37 GB download + first load)"
     local job
@@ -161,6 +251,7 @@ cmd_create() {
         die "could not start the setup job"
     state_set setupJob "$job"
     state_set phase setup
+    state_set createPid ""
     say "setup job $job running. Follow it: jadebox logs"
 }
 
@@ -181,7 +272,88 @@ cmd_delete() {
         say "removing $TS_HOSTNAME from the tailnet"
         instabox exec "$BOX_NAME" --timeout 30 -- 'sudo tailscale logout' >&2 || true
     fi
-    instabox rm --yes "$BOX_NAME" >&2 && rm -f "$STATE"
+    instabox rm --yes "$BOX_NAME" >&2 && forget_box
+}
+
+forget_box() {
+    rm -f "${STATE:?}"
+    if [ "$(cat "$CURRENT_FILE" 2>/dev/null)" = "$BOX_NAME" ]; then
+        rm -f "${CURRENT_FILE:?}"
+        local next; next=$(state_boxes | head -1)
+        [ -n "$next" ] && printf '%s\n' "$next" >"$CURRENT_FILE"
+    fi
+    return 0
+}
+
+# Stops waiting in line for a GPU. A queued create is deleted; a queued start stays stopped with its disks.
+cmd_cancel() {
+    local entry id kind pid
+    entry=$(instabox gpu queue --json 2>/dev/null |
+        jq -c --arg n "$BOX_NAME" '[.entries[] | select(.machineName == $n and .state == "queued")][0] // empty')
+    [ -n "$entry" ] || die "$BOX_NAME is not waiting for a GPU"
+    id=$(jq -r .id <<<"$entry"); kind=$(jq -r .kind <<<"$entry")
+    pid=$(state_get createPid)
+    [ -z "$pid" ] && pid=$(pgrep -f 'bin/jadebox create$' | head -1)
+    if pid_alive "$pid" && [ "$pid" != $$ ]; then
+        pkill -TERM -P "$pid" 2>/dev/null
+        kill "$pid" 2>/dev/null
+    fi
+    say "leaving the $(jq -r .gpuType <<<"$entry") queue"
+    instabox gpu queue cancel "$id" >&2 || die "could not cancel $id"
+    if [ "$kind" = create ]; then forget_box; else state_set createPid ""; fi
+}
+
+cmd_use() {
+    [ -n "${1:-}" ] || die "use: name a box"
+    [ -f "$STATE_DIR/$1.json" ] || instabox get "$1" --json >/dev/null 2>&1 || die "no box named $1"
+    printf '%s\n' "$1" >"$CURRENT_FILE"
+}
+
+cmd_gpus() {
+    printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF >= 5' | jq -R -s '
+        [split("\n")[] | select(length > 0) | split("|")
+         | {gpu: .[0], template: .[1], hourlyUSD: (.[2] | tonumber), title: .[3], vram: .[4]}]'
+}
+
+# Every box this Mac created or instabox tags as ours, with a cheap phase (no health check).
+# Forgets boxes instabox no longer has (deleted, or their GPU queue timed out) unless a create is still running.
+cmd_ls() {
+    local json=0; [ "${1:-}" = "--json" ] && json=1
+    local remote names name cur out="[]" r st phase q
+    remote=$(instabox ls --json 2>/dev/null) || remote="[]"
+    names=$( { state_boxes; jq -r '.[] | select(.metadata.app == "instabox-llm") | .name' <<<"$remote"; } | sort -u)
+    for name in $names; do
+        select_box "$name"
+        r=$(jq -c --arg n "$name" '[.[] | select(.name == $n)][0] // empty' <<<"$remote")
+        q=null
+        if [ -z "$r" ]; then
+            if provisioning; then phase=starting; st=absent; else forget_box; continue; fi
+        else
+            st=$(jq -r .state <<<"$r")
+            q=$(jq -c '.queue.position // null' <<<"$r")
+            if [ -z "$(state_get gpu)" ]; then
+                local g; g=$(jq -r '.spec.gpuType // empty' <<<"$r")
+                [ -n "$g" ] && { state_set gpu "$g"; select_box "$name"; }
+            fi
+            case "$st" in
+                stopped) if [ "$(jq -r '.queue.state // empty' <<<"$r")" = queued ]; then phase=queued; else phase=stopped; fi ;;
+                running) case "$(state_get phase)" in creating|base|setup) phase=setup ;; failed) phase=error ;; *) phase=running ;; esac ;;
+                stopping) phase=stopping ;;
+                error|failed) phase=error ;;
+                *) phase=starting ;;
+            esac
+        fi
+        out=$(jq -c --arg box "$name" --arg gpu "$GPU" --arg title "$GPU_TITLE" --arg st "$st" --arg phase "$phase" \
+            --arg hourly "$HOURLY_USD" --argjson q "$q" \
+            '. + [{box: $box, gpu: $gpu, gpuTitle: $title, state: $st, phase: $phase,
+                   hourlyUSD: ($hourly | tonumber), queuePosition: $q}]' <<<"$out")
+    done
+    cur=$(cat "$CURRENT_FILE" 2>/dev/null)
+    if [ $json = 1 ]; then
+        jq -n --arg cur "$cur" --argjson boxes "$out" '{current: (if $cur == "" then null else $cur end), boxes: $boxes}'
+    else
+        jq -r --arg cur "$cur" '.[] | "\(if .box == $cur then "*" else " " end) \(.box)\t\(.gpuTitle)\t\(.phase)"' <<<"$out"
+    fi
 }
 
 # Endpoint is cached locally; read once from the box after setup.
@@ -224,7 +396,14 @@ cmd_status() {
         oom=$(jq -r '.oomKills // 0' <<<"$box")
         queue=$(jq -r '.queue.state // empty' <<<"$box")
         qpos=$(jq -r '.queue.position // empty' <<<"$box")
+        if [ -z "$(state_get gpu)" ]; then
+            local g; g=$(jq -r '.spec.gpuType // empty' <<<"$box")
+            [ -n "$g" ] && { state_set gpu "$g"; select_box "$BOX_NAME"; }
+        fi
     fi
+    # setup was interrupted (create or resume died): JadeBar runs `jadebox resume`
+    local stalled=false
+    case "$(state_get phase)" in creating|base) provisioning || stalled=true ;; esac
     if [ "$st" = running ]; then
         setup_status; setup=$SETUP
         if [ "$setup" != running ] && [ "$setup" != failed ]; then
@@ -264,7 +443,8 @@ cmd_status() {
         --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
-        --arg tsKey "$(key_kind)" --arg qpos "$qpos" --arg omp "$(omp_state)" '
+        --arg tsKey "$(key_kind)" --arg qpos "$qpos" --arg omp "$(omp_state)" \
+        --arg gpuTitle "$GPU_TITLE" --argjson stalled "$stalled" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
         {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
@@ -275,7 +455,8 @@ cmd_status() {
          setupLine: (if $setupLine == "" then null else $setupLine end),
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
-         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp, queuePosition: ($qpos | num)}')
+         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp, queuePosition: ($qpos | num),
+         gpuTitle: $gpuTitle, setupStalled: $stalled}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
                (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
@@ -332,7 +513,7 @@ cmd_omp() {
     local stamp; stamp=$(date +%Y%m%d-%H%M%S)
     cp "$OMP_DIR/config.yml" "$OMP_DIR/config.yml.bak-$stamp"
     if [ "$mode" = off ]; then
-        prev=$(state_get ompPreviousDefault)
+        prev=$(omp_prev_get)
         [ -n "$prev" ] || die "no previous omp default recorded"
         OMP_DEFAULT="$prev" python3 - "$OMP_DIR/config.yml" <<'PY' || exit 1
 import os, re, sys
@@ -348,12 +529,13 @@ PY
     [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
     cp "$OMP_DIR/models.yml" "$OMP_DIR/models.yml.bak-$stamp" 2>/dev/null || touch "$OMP_DIR/models.yml"
     prev=$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$OMP_DIR/config.yml" | head -1)
-    case "$prev" in jade/*) ;; "") ;; *) state_set ompPreviousDefault "$prev" ;; esac
-    OMP_EP="$ep" OMP_MODEL="$JADE_MODEL_ID" OMP_CTX="$QWEN4_MAX_CTX" \
+    case "$prev" in jade/*) ;; "") ;; *) printf '%s\n' "$prev" >"$OMP_PREV_FILE" ;; esac
+    OMP_EP="$ep" OMP_MODEL="$JADE_MODEL_ID" OMP_CTX="$QWEN4_MAX_CTX" OMP_GPU="$GPU_TITLE" OMP_BOX="$BOX_NAME" \
         python3 - "$OMP_DIR/models.yml" "$OMP_DIR/config.yml" <<'PY' || exit 1
 import os, re, sys
 models, config = sys.argv[1], sys.argv[2]
 ep, mid, ctx = os.environ["OMP_EP"], os.environ["OMP_MODEL"], os.environ["OMP_CTX"]
+where = os.environ["OMP_BOX"] + ", instabox " + os.environ["OMP_GPU"]
 block = f"""  jade:
     baseUrl: {ep}
     api: openai-completions
@@ -364,7 +546,7 @@ block = f"""  jade:
       maxTokensField: max_tokens
     models:
       - id: {mid}
-        name: {mid} (jade, instabox RTX 5090)
+        name: {mid} (jade on {where})
         reasoning: true
         contextWindow: {ctx}
         maxTokens: 16384
@@ -387,9 +569,14 @@ PY
 
 usage() {
     cat >&2 <<EOF
-usage: jadebox <command>
+usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else the newest)
   set-authkey [--stdin|--clear]  Tailscale auth key or OAuth client secret in Keychain (none: browser login)
-  create             new box: CUDA, Tailscale, SSH key, jade at ${QWEN4_MAX_CTX} ctx (setup runs in background)
+  create [--gpu G] [--name N]  new box, G: rtx5090 (default) or pro6000; jade at ${QWEN4_MAX_CTX} ctx
+  ls [--json]        boxes this Mac knows, * marks the default
+  use NAME           make NAME the default box
+  gpus               GPUs jade runs on, with price
+  cancel             stop waiting in line for a GPU (a queued create is deleted)
+  resume             finish an interrupted create
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node
   status [--json]    state, endpoint, speed, cost
@@ -402,9 +589,28 @@ EOF
     exit 2
 }
 
+OPT_BOX=${JADEBOX_BOX:-}
+if [ "${1:-}" = "--box" ]; then OPT_BOX=${2:-}; shift 2; fi
+default_box() {
+    local b; b=$(cat "$CURRENT_FILE" 2>/dev/null)
+    [ -n "$b" ] && [ -f "$STATE_DIR/$b.json" ] && { printf '%s' "$b"; return; }
+    local f; b=""
+    for f in "$STATE_DIR"/*.json; do
+        [ -e "$f" ] || continue
+        { [ -z "$b" ] || [ "$f" -nt "$b" ]; } && b=$f
+    done
+    if [ -n "$b" ]; then b=${b##*/}; printf '%s' "${b%.json}"; else printf '%s' "${BOX_NAME:-jade-5090}"; fi
+}
+select_box "${OPT_BOX:-$(default_box)}"
+
 case "${1:-}" in
     set-authkey) shift; cmd_set_authkey "$@" ;;
-    create) cmd_create ;;
+    create) shift; cmd_create "$@" ;;
+    resume) cmd_resume ;;
+    cancel) cmd_cancel ;;
+    ls) shift; cmd_ls "$@" ;;
+    use) shift; cmd_use "$@" ;;
+    gpus) cmd_gpus ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     delete) shift; cmd_delete "$@" ;;

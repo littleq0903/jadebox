@@ -9,6 +9,7 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if model.showBoxes || (model.boxes.isEmpty && model.busy == nil) { boxList }
             if model.needsKey { keyRow }
             field("Endpoint", s?.endpoint, key: "ep")
             field("Model", s?.model ?? "Qwen4-35B-A3B", key: "model")
@@ -34,9 +35,20 @@ struct PanelView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     StatusDot(phase: phase)
-                    Text(s?.box ?? "jade-5090")
-                        .font(.system(size: 15, weight: .semibold)).tracking(-0.22)
-                        .foregroundStyle(Theme.title)
+                    Button { model.showBoxes.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Text(model.boxes.isEmpty && model.busy == nil ? "jadebox" : model.selected ?? s?.box ?? "jadebox")
+                                .font(.system(size: 15, weight: .semibold)).tracking(-0.22)
+                                .foregroundStyle(Theme.title)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Theme.detail)
+                                .rotationEffect(.degrees(model.showBoxes ? 180 : 0))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .animation(.easeOut(duration: 0.18), value: model.showBoxes)
                     Text(model.busy ?? phase.title)
                         .font(.system(size: 12)).foregroundStyle(Theme.name)
                 }
@@ -58,7 +70,7 @@ struct PanelView: View {
         if let line = model.busyLine ?? (phase.isTransitional && phase != .queued ? s?.setupLine : nil) {
             return line
         }
-        let gpu = (s?.gpu ?? "rtx5090").replacingOccurrences(of: "rtx", with: "RTX ")
+        let gpu = s?.gpuTitle ?? (s?.gpu ?? "rtx5090").replacingOccurrences(of: "rtx", with: "RTX ")
         let tail: String
         switch phase {
         case .absent: tail = String(format: "$%.2f/h", s?.hourlyUSD ?? 1.10)
@@ -75,8 +87,10 @@ struct PanelView: View {
 
     @ViewBuilder private var primaryButton: some View {
         let busy = model.busy != nil || [.queued, .starting, .stopping].contains(phase)
-        if phase == .absent && model.busy == nil {
-            PrimaryButton(title: "Create", icon: .plus, start: true) { model.create() }
+        if model.boxes.isEmpty && model.busy == nil {
+            EmptyView()
+        } else if phase == .queued {
+            PrimaryButton(title: "Cancel", icon: .xmark, start: false) { model.cancelQueue() }
         } else if s?.state == "stopped" && !busy {
             PrimaryButton(title: "Start", icon: .play, start: true) { model.start() }
         } else if busy {
@@ -85,6 +99,50 @@ struct PanelView: View {
                 .disabled(true)
         } else {
             PrimaryButton(title: "Stop", icon: .stop, start: false) { model.stop() }
+        }
+    }
+
+    // MARK: boxes
+
+    private var boxList: some View {
+        VStack(spacing: 0) {
+            ForEach(model.boxes) { b in
+                RowButton(selected: b.box == model.selected) { model.select(b.box) } label: {
+                    HStack(spacing: 8) {
+                        StatusDot(phase: Self.phase(of: b))
+                        Text(b.box).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                        Spacer(minLength: 8)
+                        Text("\(b.gpuTitle) · \(Self.title(of: b))")
+                            .font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(1)
+                    }
+                }
+            }
+            ForEach(model.gpus) { g in
+                RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Theme.startText).frame(width: 7)
+                        Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                        Text(g.vram).font(.system(size: 11)).foregroundStyle(Theme.detail)
+                        Spacer(minLength: 8)
+                        Text(String(format: "$%.2f/h", g.hourlyUSD))
+                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+                    }
+                }
+            }
+        }
+        .background(Color.black.opacity(0.12))
+    }
+
+    static func phase(of b: BoxSummary) -> Phase {
+        b.phase == "running" ? .ready : Phase(rawValue: b.phase) ?? .unknown
+    }
+
+    static func title(of b: BoxSummary) -> String {
+        switch b.phase {
+        case "running": return "Running"
+        case "queued": return b.queuePosition.map { "#\($0) in line" } ?? "In line"
+        default: return phase(of: b).title
         }
     }
 
@@ -307,7 +365,7 @@ struct PanelView: View {
 
 /// Stop / Start / Create pill.
 struct PrimaryButton: View {
-    enum Glyph { case stop, play, plus }
+    enum Glyph { case stop, play, plus, xmark }
     var title: String
     var icon: Glyph
     var start: Bool
@@ -339,6 +397,7 @@ struct PrimaryButton: View {
         case .stop: RoundedRectangle(cornerRadius: 1.5).fill(.foreground).padding(2)
         case .play: Image(systemName: "play.fill").font(.system(size: 8))
         case .plus: Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+        case .xmark: Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
         }
     }
 }
@@ -363,5 +422,24 @@ struct ConfirmButton: View {
                 .background(RoundedRectangle(cornerRadius: 5).fill(fill))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Full-width list row: hover and selected backgrounds, hairline rule.
+struct RowButton<Label: View>: View {
+    var selected: Bool
+    var action: () -> Void
+    @ViewBuilder var label: () -> Label
+    @StateObject private var hover = Flag()
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .ruled(v: 10)
+                .background(Color.white.opacity(selected ? 0.06 : hover.on ? 0.04 : 0))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.on = $0 }
     }
 }

@@ -67,11 +67,20 @@ enum Snapshot {
         setup.setupLine = "jade: downloading weights 41% (15.2/37.1 GB)"
         let decode: [Double] = [598, 621, 590, 626, 607, 631, 603, 619, 600, 628, 611, 624, 612]
         let prefill: [Double] = [8100, 12400, 21800, 30900, 35600, 36800, 37000, 37300, 36900, 37200]
-        let states: [(String, BoxStatus)] = [("ready", base), ("stopped", stopped), ("absent", absent),
-                                             ("queued", queued), ("setup", setup)]
-        for (name, st) in states {
-            let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
-                             prefill: name == "ready" ? prefill : [])
+        let gpus = [GpuOption(gpu: "rtx5090", title: "RTX 5090", vram: "32 GB", hourlyUSD: 1.10),
+                    GpuOption(gpu: "pro6000", title: "RTX PRO 6000", vram: "96 GB", hourlyUSD: 3.19)]
+        let two = [BoxSummary(box: "jade-5090", gpu: "rtx5090", gpuTitle: "RTX 5090", state: "running",
+                              phase: "running", hourlyUSD: 1.10, queuePosition: nil),
+                   BoxSummary(box: "jade-pro6000", gpu: "pro6000", gpuTitle: "RTX PRO 6000", state: "stopped",
+                              phase: "queued", hourlyUSD: 3.19, queuePosition: 2)]
+        let one = [two[0]]
+        let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
+            ("ready", base, one, false), ("boxes", base, two, true), ("stopped", stopped, one, false),
+            ("empty", absent, [], false), ("queued", queued, one, false), ("setup", setup, one, false)]
+        for (name, st, boxes, open) in states {
+            let m = BoxModel(preview: st, decode: name == "ready" || name == "boxes" ? decode : [],
+                             prefill: name == "ready" || name == "boxes" ? prefill : [],
+                             boxes: boxes, gpus: gpus, showBoxes: open)
             let r = ImageRenderer(content: PanelView().environmentObject(m))
             r.scale = 2
             guard let cg = r.cgImage else { continue }
