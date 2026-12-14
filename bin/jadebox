@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# jadebox: run jade (Qwen4-35B-A3B) on an instabox RTX 5090, reachable over your tailnet.
+# The JadeBar menu bar app drives this script; everything works from a terminal too.
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+. "$ROOT/config.env"
+# shellcheck source=/dev/null
+[ -f "$ROOT/config.local.env" ] && . "$ROOT/config.local.env"
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export INSTABOX_NO_UPDATE_CHECK=1
+STATE_DIR="$HOME/.config/instabox-llm"
+STATE="$STATE_DIR/$BOX_NAME.json"
+mkdir -p "$STATE_DIR"
+
+die() { echo "jadebox: $*" >&2; exit 1; }
+say() { echo "==> $*" >&2; }
+
+state_get() { [ -f "$STATE" ] && jq -r --arg k "$1" '.[$k] // empty' "$STATE" 2>/dev/null; }
+state_set() { # key value
+    local cur='{}'
+    [ -f "$STATE" ] && cur=$(cat "$STATE")
+    printf '%s' "$cur" | jq --arg k "$1" --arg v "$2" '.[$k] = $v' >"$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null; }
+
+box_json() { instabox get "$BOX_NAME" --json 2>/dev/null; }
+
+cmd_set_authkey() {
+    say "paste a reusable Tailscale auth key (tskey-auth-...) when asked; it is not echoed"
+    # -w as the last option makes security prompt for the value, so it never appears in argv.
+    security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w ||
+        die "could not save to Keychain"
+    case "$(authkey)" in tskey-*) ;; *) die "saved value does not look like a Tailscale auth key" ;; esac
+    say "saved to Keychain ($KEYCHAIN_SERVICE / $KEYCHAIN_ACCOUNT)"
+}
+
+tailscale_up() {
+    local tags=""
+    [ -n "$TS_TAGS" ] && tags="--advertise-tags=$TS_TAGS"
+    authkey | instabox exec "$BOX_NAME" --stdin --timeout 120 -- \
+        "sudo tailscale up --auth-key=file:/dev/stdin --hostname=$TS_HOSTNAME $tags --reset" >&2
+}
+
+cmd_create() {
+    box_json >/dev/null && die "$BOX_NAME already exists (jadebox delete first, or set BOX_NAME)"
+    [ -n "$(authkey)" ] || die "no Tailscale auth key in Keychain: run jadebox set-authkey"
+    [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
+
+    local tmp; tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir "$tmp/jadebox"
+    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$tmp/jadebox/"
+    cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
+    {
+        for v in JADE_REPO JADE_REF QWEN4_MAX_CTX JADE_MODEL_ID JADE_PORT IDLE_STOP_MINUTES; do
+            printf '%s=%q\n' "$v" "${!v}"
+        done
+    } >"$tmp/jadebox/box.env"
+
+    rm -f "$STATE"
+    state_set phase creating
+    say "creating $BOX_NAME ($TEMPLATE, $GPU); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
+    instabox create --name "$BOX_NAME" --template "$TEMPLATE" --gpu "$GPU" \
+        --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 ||
+        { state_set phase failed; die "create failed"; }
+
+    say "uploading bootstrap"
+    instabox push "$BOX_NAME" "$tmp/jadebox" /data/home/jadebox >&2 || die "push failed"
+    chmod_cmd='chmod +x ~/jadebox/*.sh'
+    instabox exec "$BOX_NAME" -- "$chmod_cmd" >&2
+
+    state_set phase base
+    say "base setup: packages, CUDA 13, SSH key, Tailscale"
+    instabox ssh "$BOX_NAME" -- 'bash ~/jadebox/bootstrap.sh base' >&2 ||
+        { state_set phase failed; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
+
+    say "joining tailnet as $TS_HOSTNAME"
+    tailscale_up || { state_set phase failed; die "tailscale up failed"; }
+
+    say "starting jade setup in the background (build + ~37 GB download + first load)"
+    local job
+    job=$(instabox exec --background "$BOX_NAME" --json -- 'bash ~/jadebox/bootstrap.sh jade' | jq -r .jobId) ||
+        die "could not start the setup job"
+    state_set setupJob "$job"
+    state_set phase setup
+    say "setup job $job running. Follow it: jadebox logs"
+}
+
+cmd_start() {
+    say "starting $BOX_NAME"
+    instabox start "$BOX_NAME" --queue-timeout "$GPU_QUEUE_TIMEOUT" >&2
+}
+
+cmd_stop() {
+    say "stopping $BOX_NAME"
+    instabox stop "$BOX_NAME" >&2
+}
+
+cmd_delete() {
+    [ "${1:-}" = "--yes" ] || die "delete removes the box, its weights and its tailnet node: pass --yes"
+    local st; st=$(box_json | jq -r .state)
+    if [ "$st" = running ]; then
+        say "removing $TS_HOSTNAME from the tailnet"
+        instabox exec "$BOX_NAME" --timeout 30 -- 'sudo tailscale logout' >&2 || true
+    fi
+    instabox rm --yes "$BOX_NAME" >&2 && rm -f "$STATE"
+}
+
+# Endpoint is cached locally; read once from the box after setup.
+endpoint() {
+    local e; e=$(state_get endpoint)
+    if [ -z "$e" ]; then
+        e=$(instabox exec "$BOX_NAME" --timeout 15 -- 'cat ~/.jadebox/endpoint 2>/dev/null' 2>/dev/null | tr -d '\r\n')
+        [ -n "$e" ] && state_set endpoint "$e"
+    fi
+    printf '%s' "$e"
+}
+
+# Sets SETUP to "running", "done", "failed" or "" (no setup job) and SETUP_LINE to its last output line.
+SETUP="" SETUP_LINE=""
+setup_status() {
+    local job st; job=$(state_get setupJob)
+    case "$(state_get phase)" in
+        creating|base) SETUP=running; SETUP_LINE="base setup"; return ;;
+        failed) SETUP=failed; return ;;
+        ready) SETUP="done"; return ;;
+    esac
+    [ -n "$job" ] || return 0
+    st=$(instabox jobs ls "$BOX_NAME" --json 2>/dev/null |
+        jq -r --arg j "$job" '[.[] | select((.id // .jobId) == $j)][0].status // empty')
+    SETUP_LINE=$(instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1)
+    case "$st" in
+        running|"") SETUP=running ;;
+        "exited(0)") state_set phase ready; SETUP="done" ;;
+        *) state_set phase failed; SETUP=failed ;;
+    esac
+}
+
+cmd_status() {
+    local json=0; [ "${1:-}" = "--json" ] && json=1
+    local box st="absent" setup="" ep="" health=0 metrics="" runstart="" guest="" oom=0
+    if box=$(box_json); then
+        st=$(jq -r .state <<<"$box")
+        runstart=$(jq -r '.runStartedAt // empty' <<<"$box")
+        guest=$(jq -r '.guestUser // empty' <<<"$box")
+        oom=$(jq -r '.oomKills // 0' <<<"$box")
+    fi
+    if [ "$st" = running ]; then
+        setup_status; setup=$SETUP
+        if [ "$setup" != running ] && [ "$setup" != failed ]; then
+            ep=$(endpoint)
+            if [ -n "$ep" ]; then
+                metrics=$(curl -fsS --max-time 4 "${ep%/v1}/metrics" 2>/dev/null) && health=1
+            fi
+        fi
+    fi
+
+    local m_up m_ctx m_tok m_dtps m_ptps m_q
+    m_up=$(awk '/^jade_engine_up /{print $2}' <<<"$metrics")
+    m_ctx=$(awk '/^jade_max_context_tokens /{print $2}' <<<"$metrics")
+    m_tok=$(awk '/^jade_completion_tokens_total /{print $2}' <<<"$metrics")
+    m_dtps=$(awk '/^jade_last_decode_tokens_per_second /{print $2}' <<<"$metrics")
+    m_ptps=$(awk '/^jade_last_prefill_tokens_per_second /{print $2}' <<<"$metrics")
+    m_q=$(awk '/^jade_queue_waiting /{print $2}' <<<"$metrics")
+
+    local phase
+    case "$st" in
+        absent) phase=absent ;;
+        stopped) phase=stopped ;;
+        running)
+            if [ "$setup" = running ]; then phase=setup
+            elif [ "$setup" = failed ]; then phase=error
+            elif [ "$health" = 1 ] && [ "${m_up:-0}" = 1 ]; then phase=ready
+            else phase=loading; fi ;;
+        stopping) phase=stopping ;;
+        error|failed) phase=error ;;
+        *) phase=starting ;;
+    esac
+
+    local out
+    out=$(jq -n \
+        --arg box "$BOX_NAME" --arg state "$st" --arg phase "$phase" --arg gpu "$GPU" \
+        --arg runStartedAt "$runstart" --arg hourly "$HOURLY_USD" --arg endpoint "$ep" \
+        --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
+        --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
+        --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" '
+        def num: if . == "" then null else tonumber end;
+        def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
+        {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
+         endpoint: (if $endpoint == "" then null else $endpoint end),
+         contextTokens: ($ctx | num), hourlyUSD: ($hourly | num),
+         uptimeSeconds: (if $state == "running" and $runStartedAt != "" then (now - started | floor) else null end),
+         sessionCostUSD: (if $state == "running" and $runStartedAt != "" then ((now - started) / 3600 * ($hourly | num) * 100 | round / 100) else null end),
+         setupLine: (if $setupLine == "" then null else $setupLine end),
+         completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
+         queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
+         oomKills: ($oom | num)}')
+    if [ $json = 1 ]; then printf '%s\n' "$out"; else
+        jq -r '"\(.box)  \(.phase) (\(.state))",
+               (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
+               (if .uptimeSeconds then "uptime    \(.uptimeSeconds / 60 | floor) min  ~$\(.sessionCostUSD)" else empty end),
+               (if .setupLine then "setup     \(.setupLine)" else empty end)' <<<"$out"
+    fi
+}
+
+cmd_logs() {
+    local job; job=$(state_get setupJob)
+    if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
+        instabox jobs logs "$BOX_NAME" "$job" -f
+    else
+        instabox ssh "$BOX_NAME" -- 'journalctl -u jade -n 200 -f --no-pager'
+    fi
+}
+
+cmd_ssh() {
+    local user; user=$(box_json | jq -r '.guestUser // "user"')
+    if tailscale status --json 2>/dev/null | jq -e --arg h "$TS_HOSTNAME" \
+        '[.Peer[]? | select(.HostName == $h and .Online)] | length > 0' >/dev/null; then
+        exec ssh "$user@$TS_HOSTNAME" "$@"
+    fi
+    exec instabox ssh "$BOX_NAME" "$@"
+}
+
+cmd_pi_config() {
+    local ep; ep=$(endpoint)
+    [ -n "$ep" ] || die "no endpoint yet"
+    jq -n --arg ep "$ep" --arg m "$JADE_MODEL_ID" --argjson ctx "$QWEN4_MAX_CTX" '{providers: {jade: {
+        baseUrl: $ep, api: "openai-completions", apiKey: "local",
+        compat: {supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens"},
+        models: [{id: $m, name: "\($m) (jade)", reasoning: true, input: ["text"],
+                  contextWindow: $ctx, maxTokens: 16384,
+                  thinkingLevelMap: {off: "none", minimal: "low", low: "low", medium: "medium",
+                                     high: "high", xhigh: "xhigh", max: "xhigh"}}]}}}'
+}
+
+# omp (oh-my-pi): add/refresh provider "jade" in models.yml and make it modelRoles.default.
+# `omp off` puts the previous default back. Both files are backed up before each change.
+OMP_DIR="$HOME/.omp/agent"
+cmd_omp() {
+    local mode=${1:-on} ep prev
+    [ -f "$OMP_DIR/config.yml" ] || die "no omp config at $OMP_DIR"
+    local stamp; stamp=$(date +%Y%m%d-%H%M%S)
+    cp "$OMP_DIR/config.yml" "$OMP_DIR/config.yml.bak-$stamp"
+    if [ "$mode" = off ]; then
+        prev=$(state_get ompPreviousDefault)
+        [ -n "$prev" ] || die "no previous omp default recorded"
+        OMP_DEFAULT="$prev" python3 - "$OMP_DIR/config.yml" <<'PY' || exit 1
+import os, re, sys
+p = sys.argv[1]; s = open(p).read()
+s, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 ' + os.environ["OMP_DEFAULT"], s)
+if not n: sys.exit("modelRoles.default not found")
+open(p, "w").write(s)
+PY
+        say "omp default restored to $prev"
+        return
+    fi
+    ep=$(endpoint)
+    [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
+    cp "$OMP_DIR/models.yml" "$OMP_DIR/models.yml.bak-$stamp" 2>/dev/null || touch "$OMP_DIR/models.yml"
+    prev=$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$OMP_DIR/config.yml" | head -1)
+    case "$prev" in jade/*) ;; "") ;; *) state_set ompPreviousDefault "$prev" ;; esac
+    OMP_EP="$ep" OMP_MODEL="$JADE_MODEL_ID" OMP_CTX="$QWEN4_MAX_CTX" \
+        python3 - "$OMP_DIR/models.yml" "$OMP_DIR/config.yml" <<'PY' || exit 1
+import os, re, sys
+models, config = sys.argv[1], sys.argv[2]
+ep, mid, ctx = os.environ["OMP_EP"], os.environ["OMP_MODEL"], os.environ["OMP_CTX"]
+block = f"""  jade:
+    baseUrl: {ep}
+    api: openai-completions
+    apiKey: local
+    compat:
+      supportsDeveloperRole: false
+      supportsReasoningEffort: true
+      maxTokensField: max_tokens
+    models:
+      - id: {mid}
+        name: {mid} (jade, instabox RTX 5090)
+        reasoning: true
+        contextWindow: {ctx}
+        maxTokens: 16384
+        input: [text]
+"""
+s = open(models).read()
+s = re.sub(r'(?ms)^  jade:\n.*?(?=^  \S|^\S|\Z)', '', s)      # drop an old jade block
+if not re.search(r'(?m)^providers:', s):
+    s = s.rstrip("\n") + ("\n" if s.strip() else "") + "providers:\n"
+s = re.sub(r'(?m)^providers:\n', lambda m: m.group(0) + block, s, count=1)
+open(models, "w").write(s)
+c = open(config).read()
+c, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 jade/' + mid, c)
+if not n:
+    c = re.sub(r'(?m)^modelRoles:\n', lambda m: m.group(0) + f"  default: jade/{mid}\n", c, count=1)
+open(config, "w").write(c)
+PY
+    say "omp default is now jade/$JADE_MODEL_ID at $ep (was: ${prev:-unset}; jadebox omp off restores it)"
+}
+
+usage() {
+    cat >&2 <<EOF
+usage: jadebox <command>
+  set-authkey        store a reusable Tailscale auth key in Keychain
+  create             new box: CUDA, Tailscale, SSH key, jade at ${QWEN4_MAX_CTX} ctx (setup runs in background)
+  start | stop       boot or shut down the box (disks and weights kept)
+  delete --yes       remove box and tailnet node
+  status [--json]    state, endpoint, speed, cost
+  logs               follow setup, else jade's journal
+  ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
+  endpoint           print the OpenAI-compatible base URL
+  pi-config          print a pi provider block for ~/.pi/agent/models.json
+  omp [off]          make jade omp's default model (off: restore the previous default)
+EOF
+    exit 2
+}
+
+case "${1:-}" in
+    set-authkey) cmd_set_authkey ;;
+    create) cmd_create ;;
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    delete) shift; cmd_delete "$@" ;;
+    status) shift; cmd_status "$@" ;;
+    logs) cmd_logs ;;
+    ssh) shift; cmd_ssh "$@" ;;
+    endpoint) endpoint; echo ;;
+    pi-config) cmd_pi_config ;;
+    omp) shift; cmd_omp "$@" ;;
+    *) usage ;;
+esac

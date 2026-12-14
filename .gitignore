@@ -1,0 +1,4 @@
+.build/
+config.local.env
+.DS_Store
+.swiftpm/
