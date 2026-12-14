@@ -197,6 +197,7 @@ struct PanelView: View {
                 iconButton("trash", "Delete box") { model.confirmDelete = true }
                     .disabled(phase == .absent || model.busy != nil)
                 Menu {
+                    Toggle("Sounds", isOn: $model.soundsOn)
                     Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
                                                             set: { _ in model.toggleLaunchAtLogin() }))
                     Button("Tailscale Key…") { model.editingKey = true }

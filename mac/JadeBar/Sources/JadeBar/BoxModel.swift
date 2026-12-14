@@ -112,6 +112,16 @@ final class BoxModel: ObservableObject {
     let jadebox: String
     private var pollTask: Task<Void, Never>?
     private var previousPhase: Phase = .unknown
+    private var previousState: String?
+    @Published var soundsOn = UserDefaults.standard.object(forKey: "soundsOn") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(soundsOn, forKey: "soundsOn") }
+    }
+
+    /// GPU assigned and box booted: Glass. Model serving: Hero. Setup failed: Basso. Stopped: Submarine.
+    private func play(_ name: String) {
+        guard soundsOn else { return }
+        NSSound(named: NSSound.Name(name))?.play()
+    }
 
     init() {
         let fromPlist = Bundle.main.object(forInfoDictionaryKey: "JadeboxPath") as? String
@@ -137,9 +147,20 @@ final class BoxModel: ObservableObject {
         status = s
         let now = phase
         if now == .ready, ompWanted, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
-        if now == .ready, previousPhase.isTransitional { notify("\(s.box) is ready", s.endpoint ?? s.model) }
-        if now == .error, previousPhase != .error { notify("\(s.box) needs attention", s.setupLine ?? "Setup failed") }
+        if now == .ready, previousPhase.isTransitional {
+            play("Hero")
+            notify("\(s.box) is ready", s.endpoint ?? s.model)
+        } else if s.state == "running", let prev = previousState, prev != "running" {
+            play("Glass")
+        } else if s.state == "stopped", previousState == "running" {
+            play("Submarine")
+        }
+        if now == .error, previousPhase != .error {
+            play("Basso")
+            notify("\(s.box) needs attention", s.setupLine ?? "Setup failed")
+        }
         previousPhase = now
+        previousState = s.state
     }
 
     // MARK: actions
