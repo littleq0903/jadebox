@@ -27,6 +27,7 @@ struct BoxStatus: Decodable, Equatable {
     var queuePosition: Int?   // place in line for a free GPU
     var gpuTitle: String?
     var setupStalled: Bool?   // create/resume died before setup finished
+    var runtime: String?      // "jade" or "strata"
 }
 
 /// One row of `jadebox ls --json`.
@@ -38,6 +39,9 @@ struct BoxSummary: Decodable, Equatable, Identifiable {
     var phase: String
     var hourlyUSD: Double
     var queuePosition: Int?
+    var runtime: String?
+    var uptimeSeconds: Int?
+    var sessionCostUSD: Double?
     var id: String { box }
 }
 
@@ -52,6 +56,9 @@ struct GpuOption: Decodable, Equatable, Identifiable {
     var title: String
     var vram: String
     var hourlyUSD: Double
+    var runtime: String?
+    var build: String?
+    var contextTokens: Int?
     var id: String { gpu }
 }
 
@@ -109,6 +116,7 @@ final class BoxModel: ObservableObject {
     var busyLine: String? { selected.flatMap { lineByBox[$0] } }
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var confirmDelete = false
+    @Published var confirmDeleteBox: String?   // Machines tab: the row asking to delete
     @Published var editingKey = false
     @Published var keyDraft = ""
     /// Box omp should point at once its endpoint is up (set when toggled on before that).
@@ -204,9 +212,10 @@ final class BoxModel: ObservableObject {
         showBoxes = false
     }
 
-    /// jade-5090, jade-pro6000, then -2, -3, ... (the same names jadebox picks).
+    /// jade-5090, strata-4090, then -2, -3, ... (the same names jadebox picks).
     private func newName(_ gpu: String) -> String {
-        let base = "jade-" + (gpu.hasPrefix("rtx") ? String(gpu.dropFirst(3)) : gpu)
+        let runtime = gpus.first { $0.gpu == gpu }?.runtime ?? "jade"
+        let base = runtime + "-" + (gpu.hasPrefix("rtx") ? String(gpu.dropFirst(3)) : gpu)
         let taken = Set(boxes.map(\.box)).union(busyByBox.keys)
         var name = base, n = 1
         while taken.contains(name) { n += 1; name = "\(base)-\(n)" }
@@ -303,9 +312,14 @@ final class BoxModel: ObservableObject {
 
     // MARK: actions
 
-    func start() { perform("Starting", ["start"]) }
-    func stop() { perform("Stopping", ["stop"]) }
-    func delete() { perform("Deleting", ["delete", "--yes"]) }
+    func start(_ box: String? = nil) { perform("Starting", ["start"], box: box) }
+    func stop(_ box: String? = nil) { perform("Stopping", ["stop"], box: box) }
+    func delete(_ box: String? = nil) { perform("Deleting", ["delete", "--yes"], box: box) }
+
+    /// Running boxes' combined price per hour.
+    var runningUSDPerHour: Double {
+        boxes.filter { $0.state == "running" }.reduce(0) { $0 + $1.hourlyUSD }
+    }
 
     func create(gpu: String) {
         let name = newName(gpu)
@@ -316,8 +330,8 @@ final class BoxModel: ObservableObject {
     }
 
     /// Leaves the GPU queue. The create waiting on it is stopped by jadebox; its failure is expected.
-    func cancelQueue() {
-        guard let box = selected else { return }
+    func cancelQueue(_ which: String? = nil) {
+        guard let box = which ?? selected else { return }
         cancelled.insert(box)
         Task { [weak self] in
             guard let self else { return }

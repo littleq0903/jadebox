@@ -58,7 +58,7 @@ enum Snapshot {
                              contextTokens: 1_048_576, hourlyUSD: 1.10, uptimeSeconds: 4320, sessionCostUSD: 1.32,
                              setupLine: nil, completionTokens: 1000, lastDecodeTps: 612, lastPrefillTps: 37200,
                              queue: 0, sshHost: nil, sshUser: nil, oomKills: 0, tsKey: "none", omp: "on",
-                             queuePosition: nil)
+                             queuePosition: nil, runtime: "jade")
         var stopped = base; stopped.state = "stopped"; stopped.phase = "stopped"; stopped.endpoint = nil
         stopped.uptimeSeconds = nil; stopped.sessionCostUSD = nil
         var absent = stopped; absent.phase = "absent"; absent.state = "absent"
@@ -67,19 +67,28 @@ enum Snapshot {
         setup.setupLine = "jade: downloading weights 41% (15.2/37.1 GB)"
         let decode: [Double] = [598, 621, 590, 626, 607, 631, 603, 619, 600, 628, 611, 624, 612]
         let prefill: [Double] = [8100, 12400, 21800, 30900, 35600, 36800, 37000, 37300, 36900, 37200]
-        let gpus = [GpuOption(gpu: "rtx5090", title: "RTX 5090", vram: "32 GB", hourlyUSD: 1.10),
-                    GpuOption(gpu: "pro6000", title: "RTX PRO 6000", vram: "96 GB", hourlyUSD: 3.19)]
+        let gpus = [GpuOption(gpu: "rtx5090", title: "RTX 5090", vram: "32 GB", hourlyUSD: 1.10, runtime: "jade"),
+                    GpuOption(gpu: "pro6000", title: "RTX PRO 6000", vram: "96 GB", hourlyUSD: 3.19, runtime: "jade"),
+                    GpuOption(gpu: "rtx4090", title: "RTX 4090", vram: "24 GB", hourlyUSD: 0.69, runtime: "strata"),
+                    GpuOption(gpu: "l4", title: "L4", vram: "24 GB", hourlyUSD: 0.77, runtime: "strata"),
+                    GpuOption(gpu: "t4", title: "T4", vram: "16 GB", hourlyUSD: 0.57, runtime: "strata"),
+                    GpuOption(gpu: "a100", title: "A100", vram: "40 GB", hourlyUSD: 2.29, runtime: "strata"),
+                    GpuOption(gpu: "h100", title: "H100", vram: "80 GB", hourlyUSD: 3.68, runtime: "strata")]
         let two = [BoxSummary(box: "jade-5090", gpu: "rtx5090", gpuTitle: "RTX 5090", state: "running",
-                              phase: "running", hourlyUSD: 1.10, queuePosition: nil),
+                              phase: "running", hourlyUSD: 1.10, queuePosition: nil, runtime: "jade",
+                              uptimeSeconds: 4320, sessionCostUSD: 1.32),
+                   BoxSummary(box: "strata-4090", gpu: "rtx4090", gpuTitle: "RTX 4090", state: "running",
+                              phase: "setup", hourlyUSD: 0.69, queuePosition: nil, runtime: "strata",
+                              uptimeSeconds: 540, sessionCostUSD: 0.10),
                    BoxSummary(box: "jade-pro6000", gpu: "pro6000", gpuTitle: "RTX PRO 6000", state: "stopped",
-                              phase: "queued", hourlyUSD: 3.19, queuePosition: 2)]
+                              phase: "queued", hourlyUSD: 3.19, queuePosition: 2, runtime: "jade")]
         let one = [two[0]]
         let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
-            ("ready", base, one, false), ("boxes", base, two, true), ("stopped", stopped, one, false),
+            ("ready", base, one, false), ("machines", base, two, true), ("stopped", stopped, one, false),
             ("empty", absent, [], false), ("queued", queued, one, false), ("setup", setup, one, false)]
         for (name, st, boxes, open) in states {
-            let m = BoxModel(preview: st, decode: name == "ready" || name == "boxes" ? decode : [],
-                             prefill: name == "ready" || name == "boxes" ? prefill : [],
+            let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
+                             prefill: name == "ready" ? prefill : [],
                              boxes: boxes, gpus: gpus, showBoxes: open)
             let r = ImageRenderer(content: PanelView().environmentObject(m))
             r.scale = 2

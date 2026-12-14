@@ -13,15 +13,17 @@ only while it runs.
 
 ## Features
 
-- **One-click GPU**: creates, starts, stops and deletes instabox GPU boxes, an RTX 5090 ($1.10/h) or an RTX PRO 6000
-  ($3.19/h); waits in line when none is free, and can leave the line. Several boxes at once, each remembered by name.
+- **Any instabox GPU**: [jade](https://github.com/c4pt0r/jade) on an RTX 5090 or RTX PRO 6000, and
+  [Strata](https://github.com/Niko1221/Strata) on the others (RTX 4090, L4, T4, A100, H100), from $0.57/h.
+  Creates, starts, stops and deletes boxes; waits in line when no GPU is free, and can leave the line.
+  Several boxes at once, each remembered by name.
 - **Fast and long**: jade's 5090 reference setup, ~500–1200 tokens/s decode, tens of thousands of prompt tokens/s,
   **1M-token context** (K/V int8 past 256K, 4-bit past 512K).
 - **OpenAI-compatible**: `/v1/chat/completions` with streaming, tool calls and `reasoning_effort`; works with the
   OpenAI SDKs, pi, omp and other OpenAI-compatible clients.
 - **Private by default**: the API is reachable only inside your Tailscale network, over HTTPS. Nothing is published
   to the internet.
-- **Menu bar control**: **JadeBar** shows state, endpoint, speed and session cost, and starts, stops, creates and
+- **Menu bar control**: **JadeBar** has a Machines tab with every box's status, uptime and cost, and a box tab that shows state, endpoint, speed and session cost, and starts, stops, creates and
   deletes the box. Sounds and a notification when it is ready.
 - **Cost guard**: the box powers itself off after 60 idle minutes (no requests, no GPU load, no SSH session).
 - **Agent hand-off**: one switch makes it the default model in [omp](https://github.com/can1357/oh-my-pi); one
@@ -77,17 +79,18 @@ curl https://jade-5090.<tailnet>.ts.net/v1/chat/completions -H 'Content-Type: ap
 Everything JadeBar does goes through `bin/jadebox`:
 
 ```bash
-bin/jadebox create [--gpu G]  # new box (rtx5090 or pro6000), full setup (background), joins your tailnet
+bin/jadebox gpus              # GPUs, runtime (jade or strata), price
+bin/jadebox create [--gpu G] [--runtime R]  # new box, full setup (background), joins your tailnet
 bin/jadebox ls                # boxes this Mac knows; * marks the default
 bin/jadebox use NAME          # make NAME the default box (or pass --box NAME to any command)
 bin/jadebox cancel            # stop waiting in line for a GPU (a queued create is deleted)
 bin/jadebox resume            # finish a create that was interrupted
 bin/jadebox start | stop      # boot / shut down; disks and weights stay
 bin/jadebox status [--json]   # state, endpoint, last tok/s, uptime, session cost
-bin/jadebox logs              # follow setup, else jade's journal
+bin/jadebox logs              # follow setup, else the server's journal
 bin/jadebox ssh               # SSH over the tailnet with your key
 bin/jadebox endpoint          # print the base URL
-bin/jadebox omp [off]         # make jade omp's default model, or restore the previous one
+bin/jadebox omp [off]         # make this box omp's default model (provider "instabox"), or restore the previous one
 bin/jadebox pi-config         # pi provider JSON
 bin/jadebox delete --yes      # remove the box, its weights and its tailnet node
 ```
@@ -98,25 +101,37 @@ Defaults live in [config.env](config.env). Put your own values in `config.local.
 
 | Setting | Default | |
 |---|---|---|
-| `GPU_PROFILES` | RTX 5090, RTX PRO 6000 | GPUs jade runs on: instabox type, template, $/h, title, VRAM |
-| `DEFAULT_GPU` | `rtx5090` | GPU for `create` without `--gpu`; boxes are named `jade-5090`, `jade-pro6000`, then `-2`, ... |
+| `GPU_PROFILES` | all instabox GPUs | per GPU: instabox type, template, $/h, title, VRAM, runtime, Strata build, context |
+| `DEFAULT_GPU` | `rtx5090` | GPU for `create` without `--gpu`; boxes are named `<runtime>-<gpu>` (`jade-5090`, `strata-4090`), then `-2`, ... |
+| `STRATA_DEFAULT_BUILD` | `Ultra` | Strata build for `--runtime strata` on a jade GPU (Compact 12–16 GB, Balanced 24 GB, Ultra 32 GB+) |
 | `GPU_QUEUE_TIMEOUT` | `30m` | how long to wait in line for a free GPU (up to 24h) |
-| `QWEN4_MAX_CTX` | `1048576` | context length (jade default 262144, max 2096128) |
+| `QWEN4_MAX_CTX` | `1048576` | context length when a profile names none (jade default 262144, max 2096128) |
 | `IDLE_STOP_MINUTES` | `60` | power off after this long idle; `0` never |
 | `SSH_PUBKEY` | `~/.ssh/id_ed25519.pub` | key added to the box |
 | `TS_TAGS`, `TS_OAUTH_TAG` | –, `tag:llm` | tailnet tags for the node |
 
 ## Cost
 
-instabox bills by the second, only while the box runs: about **$1.10/hour** for the RTX 5090 box (GPU $0.99 +
-14 vCPU + 24 GiB). A stopped box costs only its 200 GiB disk, which a Pro plan's included storage covers. See
+instabox bills by the second, only while the box runs (GPU plus the box's fixed vCPU and memory):
+
+| GPU | VRAM | Runtime | Per hour |
+| - | - | - | - |
+| T4 | 16 GB | Strata Compact, 128K ctx | $0.57 |
+| RTX 4090 | 24 GB | Strata Balanced, 256K ctx | $0.69 |
+| L4 | 24 GB | Strata Balanced, 256K ctx | $0.77 |
+| RTX 5090 | 32 GB | jade, 1M ctx | $1.10 |
+| A100 | 40 GB | Strata Ultra, 1M ctx | $2.29 |
+| RTX PRO 6000 | 96 GB | jade, 1M ctx | $3.19 |
+| H100 | 80 GB | Strata Ultra, 1M ctx | $3.68 |
+
+A stopped box costs only its 200 GiB disk, which a Pro plan's included storage covers. See
 [instabox pricing](https://instabox.sh/docs/pricing.md) for current numbers.
 
 ## Security
 
 - The Tailscale key or OAuth secret stays in macOS Keychain and reaches the box on stdin; it is never written to
   arguments, files, logs or snapshots.
-- jade has no authentication. It listens on `127.0.0.1` in the box and only `tailscale serve` exposes it, to your
+- jade has no authentication, and Strata runs with `--access local --no-api-key`. It listens on `127.0.0.1` in the box and only `tailscale serve` exposes it, to your
   tailnet. Anyone on your tailnet can use it: restrict that with your tailnet policy if needed.
 
 ## Limitations
@@ -124,12 +139,14 @@ instabox bills by the second, only while the box runs: about **$1.10/hour** for 
 - One model (Qwen4-35B-A3B, unsloth UD-Q4_K_XL) and one request at a time: jade is built for a single user.
 - The RTX 5090 box has 24 GiB of RAM; jade recommends 32 GB (11.5 GB stays pinned). It meets jade's 16 GB minimum.
 - JadeBar is macOS only; the CLI needs macOS too (Keychain).
+- Strata on the A100 and H100 is untested: Strata lists RTX 20–50 cards (the T4 is Turing, the L4 Ada).
+  Strata's `/metrics` may name things differently from jade's, so its speed figures can stay empty.
 - GPU availability depends on instabox capacity; create and start wait in line when none is free.
 
 ## Project layout
 
 - [bin/jadebox](bin/jadebox): the CLI; JadeBar only calls it
-- [box/bootstrap.sh](box/bootstrap.sh): runs in the box (`base`, then `jade`)
+- [box/bootstrap.sh](box/bootstrap.sh): runs in the box (`base`, then `jade` or `strata`)
 - [box/idle-stop.sh](box/idle-stop.sh): systemd timer that powers an idle box off
 - [mac/JadeBar](mac/JadeBar): SwiftUI menu bar app; [mac/build.sh](mac/build.sh) installs it
 
@@ -141,6 +158,7 @@ Issues and pull requests are welcome. Run `shellcheck -x bin/jadebox box/*.sh ma
 ## Acknowledgements
 
 - [jade](https://github.com/c4pt0r/jade) for the inference engine and its RTX 5090 tuning
+- [Strata](https://github.com/Niko1221/Strata) for the engine on every other GPU
 - [Qwen](https://huggingface.co/Qwen) for Qwen4-35B-A3B, and [unsloth](https://huggingface.co/unsloth) for the GGUF
 - [instabox](https://instabox.sh) for the GPU boxes, and [Tailscale](https://tailscale.com) for the private network
 

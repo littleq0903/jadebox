@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs inside the instabox box. Idempotent: every step skips what is already done.
-#   bootstrap.sh base   packages, CUDA 13 toolkit, SSH key, Tailscale install (no login)
-#   bootstrap.sh jade   clone + ./setup.sh --service, 1M-context drop-in, tailscale serve, idle stop
+#   bootstrap.sh base     packages, CUDA 13 toolkit (jade only), SSH key, Tailscale install (no login)
+#   bootstrap.sh jade     clone + ./setup.sh --service, context drop-in, tailscale serve, idle stop
+#   bootstrap.sh strata   Strata Terminal + strata launch (Qwen4 build), boot service, tailscale serve, idle stop
 # Settings come from box.env next to this script (written by bin/jadebox).
 set -euo pipefail
 
@@ -56,7 +57,7 @@ phase_base() {
     log "GPU"
     nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
     apt_install build-essential curl git python3 python3-venv jq
-    install_cuda13
+    [ "${RUNTIME:-jade}" = jade ] && install_cuda13
 
     log "SSH key"
     mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -72,10 +73,10 @@ phase_base() {
     # Login happens next, from the Mac, with the auth key on stdin (never written to disk here).
 }
 
-wait_health() {
+wait_health() { # service
     for _ in $(seq 1 180); do # up to 30 min: the first start converts part of the weights
         curl -fsS -o /dev/null "http://127.0.0.1:${JADE_PORT}/health" && return 0
-        systemctl is-failed -q jade && { journalctl -u jade -n 50 --no-pager; return 1; }
+        systemctl is-failed -q "$1" && { journalctl -u "$1" -n 50 --no-pager; return 1; }
         sleep 10
     done
     return 1
@@ -103,8 +104,53 @@ EOF
     sudo systemctl restart jade
 
     log "Waiting for jade /health (first start converts weights: several minutes)"
-    wait_health || { echo "jade did not become healthy" >&2; exit 1; }
+    wait_health jade || { echo "jade did not become healthy" >&2; exit 1; }
+    publish
+}
 
+phase_strata() {
+    export PATH="$HOME/.local/bin:$PATH"
+    if ! command -v strata >/dev/null; then
+        log "Strata Terminal"
+        curl -fsSL --connect-timeout 15 --max-time 120 "$STRATA_INSTALL" -o /tmp/strata-install.sh
+        sh /tmp/strata-install.sh
+    fi
+    local strata; strata=$(command -v strata) || { echo "strata not installed" >&2; exit 1; }
+    "$strata" --version
+
+    log "Strata: Qwen4-35B-A3B $STRATA_BUILD, ${QWEN4_MAX_CTX} ctx (download + first load)"
+    "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
+        --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui
+
+    log "Boot service"
+    sudo tee /etc/systemd/system/strata-instabox.service >/dev/null <<EOF
+[Unit]
+Description=Strata serving Qwen4-35B-A3B on 127.0.0.1:${JADE_PORT}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=$(id -un)
+Environment=HOME=$HOME PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$strata launch --preset instabox --yes --no-tui
+ExecStop=$strata launch --stop
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl enable strata-instabox.service # serving already; from the next boot on, systemd starts it
+
+    log "Waiting for Strata /health"
+    wait_health strata-instabox || { echo "Strata did not become healthy" >&2; "$strata" launch --status >&2; exit 1; }
+    publish
+}
+
+# tailscale serve, idle stop, ready marker: the same for both runtimes
+publish() {
     log "Tailnet endpoint"
     local dns endpoint
     if sudo tailscale serve --bg --https=443 "http://127.0.0.1:${JADE_PORT}" >/dev/null 2>&1; then
@@ -152,5 +198,6 @@ EOF
 case "${1:-}" in
     base) phase_base ;;
     jade) phase_jade ;;
-    *) echo "usage: $0 base|jade" >&2; exit 2 ;;
+    strata) phase_strata ;;
+    *) echo "usage: $0 base|jade|strata" >&2; exit 2 ;;
 esac

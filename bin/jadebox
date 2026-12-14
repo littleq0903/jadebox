@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# jadebox: run jade (Qwen4-35B-A3B) on instabox GPU boxes (RTX 5090 or RTX PRO 6000), reachable over your tailnet.
+# jadebox: run Qwen4-35B-A3B on instabox GPU boxes, reachable over your tailnet: jade on an RTX 5090 or
+# RTX PRO 6000, Strata on the other GPUs.
 # The JadeBar menu bar app drives this script; everything works from a terminal too.
 set -uo pipefail
 
@@ -40,6 +41,16 @@ select_box() {
     TEMPLATE=$(gpu_field "$GPU" 2)
     HOURLY_USD=$(gpu_field "$GPU" 3)
     GPU_TITLE=$(gpu_field "$GPU" 4)
+    RUNTIME=$(state_get runtime); [ -n "$RUNTIME" ] || RUNTIME=$(gpu_field "$GPU" 6); [ -n "$RUNTIME" ] || RUNTIME=jade
+    STRATA_BUILD=$(gpu_field "$GPU" 7); [ -n "$STRATA_BUILD" ] || STRATA_BUILD=$STRATA_DEFAULT_BUILD
+    CTX=$(gpu_field "$GPU" 8); [ -n "$CTX" ] || CTX=$QWEN4_MAX_CTX
+    if [ "$RUNTIME" = strata ]; then
+        SERVICE=strata-instabox
+        MODEL_ID="$STRATA_FAMILY-$(printf '%s' "$STRATA_BUILD" | tr '[:upper:]' '[:lower:]')"
+    else
+        SERVICE=jade; MODEL_ID=$JADE_MODEL_ID
+    fi
+    local m; m=$(state_get modelId); [ -n "$m" ] && MODEL_ID=$m
 }
 
 # Boxes this Mac knows: one state file each.
@@ -98,15 +109,15 @@ key_kind() {
     esac
 }
 
-# omp state: "absent" (no omp config), "on" (default is jade), "off"
+# omp state: "absent" (no omp config), "on" (default is this box's model), "off"
 omp_state() {
     [ -f "$HOME/.omp/agent/config.yml" ] || { echo absent; return; }
     case "$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$HOME/.omp/agent/config.yml" | head -1)" in
-        jade/*) ;;
+        instabox/*) ;;
         *) echo off; return ;;
     esac
     local url ep
-    url=$(sed -n '/^  jade:/,/^  [^ ]/s/^    baseUrl: *//p' "$HOME/.omp/agent/models.yml" 2>/dev/null | head -1)
+    url=$(sed -n '/^  instabox:/,/^  [^ ]/s/^    baseUrl: *//p' "$HOME/.omp/agent/models.yml" 2>/dev/null | head -1)
     ep=$(state_get endpoint)
     if [ -n "$ep" ] && [ "$url" = "$ep" ]; then echo on; else echo off; fi
 }
@@ -163,9 +174,9 @@ ts_running() {
         tr -d '\r\n')" = Running ]
 }
 
-# jade-5090, jade-pro6000, then jade-5090-2, ... (skipping names this Mac or instabox already has)
-free_name() {
-    local base="jade-${1#rtx}" n=1 name
+# jade-5090, strata-4090, then jade-5090-2, ... (skipping names this Mac or instabox already has)
+free_name() { # gpu runtime
+    local base="$2-${1#rtx}" n=1 name
     name=$base
     while [ -f "$STATE_DIR/$name.json" ] || instabox get "$name" --json >/dev/null 2>&1; do
         n=$((n + 1)); name="$base-$n"
@@ -174,27 +185,36 @@ free_name() {
 }
 
 cmd_create() {
-    local gpu=$DEFAULT_GPU name=""
+    local gpu=$DEFAULT_GPU name="" runtime=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --gpu) gpu=$2; shift 2 ;;
             --name) name=$2; shift 2 ;;
+            --runtime) runtime=$2; shift 2 ;;
             *) die "create: unknown option $1" ;;
         esac
     done
-    known_gpu "$gpu" || die "jade runs on: $(printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF {printf "%s ", $1}')"
+    known_gpu "$gpu" || die "GPUs: $(printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF {printf "%s ", $1}')"
+    local native; native=$(gpu_field "$gpu" 6); native=${native:-jade}
+    [ -n "$runtime" ] || runtime=$native
+    case "$runtime" in
+        strata) ;;
+        jade) [ "$native" = jade ] || die "jade runs only on the RTX 5090 and RTX PRO 6000 (--runtime strata on $gpu)" ;;
+        *) die "runtime: jade or strata" ;;
+    esac
     [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
-    [ -n "$name" ] || name=$(free_name "$gpu")
+    [ -n "$name" ] || name=$(free_name "$gpu" "$runtime")
     instabox get "$name" --json >/dev/null 2>&1 && die "$name already exists"
 
     rm -f "${STATE_DIR:?}/${name:?}.json"
     select_box "$name"
     state_set gpu "$gpu"
+    state_set runtime "$runtime"
     select_box "$name"
     state_set phase creating
     state_set createPid $$
     printf '%s\n' "$BOX_NAME" >"$CURRENT_FILE"
-    say "creating $BOX_NAME ($GPU_TITLE, $TEMPLATE); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
+    say "creating $BOX_NAME ($GPU_TITLE, $RUNTIME, $TEMPLATE); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
     instabox create --name "$BOX_NAME" --template "$TEMPLATE" --gpu "$GPU" \
         --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 || {
             # the box may still be in line or booting (create was interrupted): leave it to `jadebox resume`
@@ -225,9 +245,11 @@ provision() {
     cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
     {
-        for v in JADE_REPO JADE_REF QWEN4_MAX_CTX JADE_MODEL_ID JADE_PORT IDLE_STOP_MINUTES; do
+        for v in RUNTIME JADE_REPO JADE_REF JADE_MODEL_ID JADE_PORT IDLE_STOP_MINUTES \
+            STRATA_INSTALL STRATA_FAMILY STRATA_BUILD; do
             printf '%s=%q\n' "$v" "${!v}"
         done
+        printf 'QWEN4_MAX_CTX=%q\n' "$CTX"
     } >"$tmp/jadebox/box.env"
 
     say "uploading bootstrap"
@@ -236,7 +258,7 @@ provision() {
     instabox exec "$BOX_NAME" -- "$chmod_cmd" >&2
 
     state_set phase base
-    say "base setup: packages, CUDA 13, SSH key, Tailscale"
+    say "base setup: packages, SSH key, Tailscale$([ "$RUNTIME" = jade ] && echo ', CUDA 13')"
     instabox ssh "$BOX_NAME" -- 'bash ~/jadebox/bootstrap.sh base' >&2 ||
         { state_set phase failed; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
 
@@ -245,9 +267,10 @@ provision() {
         tailscale_up || { state_set phase failed; die "tailscale up failed"; }
     fi
 
-    say "starting jade setup in the background (build + ~37 GB download + first load)"
+    if [ "$RUNTIME" = strata ]; then say "starting Strata setup in the background ($STRATA_BUILD download + first load)"
+    else say "starting jade setup in the background (build + ~37 GB download + first load)"; fi
     local job
-    job=$(instabox exec --background "$BOX_NAME" --json -- 'bash ~/jadebox/bootstrap.sh jade' | jq -r .jobId) ||
+    job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME" | jq -r .jobId) ||
         die "could not start the setup job"
     state_set setupJob "$job"
     state_set phase setup
@@ -312,14 +335,17 @@ cmd_use() {
 cmd_gpus() {
     printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF >= 5' | jq -R -s '
         [split("\n")[] | select(length > 0) | split("|")
-         | {gpu: .[0], template: .[1], hourlyUSD: (.[2] | tonumber), title: .[3], vram: .[4]}]'
+         | {gpu: .[0], template: .[1], hourlyUSD: (.[2] | tonumber), title: .[3], vram: .[4],
+            runtime: (.[5] // "jade" | if . == "" then "jade" else . end),
+            build: (.[6] // "" | if . == "" then null else . end),
+            contextTokens: (.[7] // "" | if . == "" then null else tonumber end)}]'
 }
 
 # Every box this Mac created or instabox tags as ours, with a cheap phase (no health check).
 # Forgets boxes instabox no longer has (deleted, or their GPU queue timed out) unless a create is still running.
 cmd_ls() {
     local json=0; [ "${1:-}" = "--json" ] && json=1
-    local remote names name cur out="[]" r st phase q
+    local remote names name cur out="[]" r st phase q run
     remote=$(instabox ls --json 2>/dev/null) || remote="[]"
     names=$( { state_boxes; jq -r '.[] | select(.metadata.app == "instabox-llm") | .name' <<<"$remote"; } | sort -u)
     for name in $names; do
@@ -327,10 +353,12 @@ cmd_ls() {
         r=$(jq -c --arg n "$name" '[.[] | select(.name == $n)][0] // empty' <<<"$remote")
         q=null
         if [ -z "$r" ]; then
+            run=""
             if provisioning; then phase=starting; st=absent; else forget_box; continue; fi
         else
             st=$(jq -r .state <<<"$r")
             q=$(jq -c '.queue.position // null' <<<"$r")
+            run=$(jq -r 'if .state == "running" then .runStartedAt // "" else "" end' <<<"$r")
             if [ -z "$(state_get gpu)" ]; then
                 local g; g=$(jq -r '.spec.gpuType // empty' <<<"$r")
                 [ -n "$g" ] && { state_set gpu "$g"; select_box "$name"; }
@@ -344,9 +372,11 @@ cmd_ls() {
             esac
         fi
         out=$(jq -c --arg box "$name" --arg gpu "$GPU" --arg title "$GPU_TITLE" --arg st "$st" --arg phase "$phase" \
-            --arg hourly "$HOURLY_USD" --argjson q "$q" \
-            '. + [{box: $box, gpu: $gpu, gpuTitle: $title, state: $st, phase: $phase,
-                   hourlyUSD: ($hourly | tonumber), queuePosition: $q}]' <<<"$out")
+            --arg hourly "$HOURLY_USD" --argjson q "$q" --arg runtime "$RUNTIME" --arg run "$run" \
+            'def up: if $run == "" then null else (now - ($run | sub("\\.[0-9]+"; "") | fromdateiso8601) | floor) end;
+             . + [{box: $box, gpu: $gpu, gpuTitle: $title, state: $st, phase: $phase, runtime: $runtime,
+                   hourlyUSD: ($hourly | tonumber), queuePosition: $q, uptimeSeconds: up,
+                   sessionCostUSD: (up | if . == null then null else (. / 3600 * ($hourly | tonumber) * 100 | round / 100) end)}]' <<<"$out")
     done
     cur=$(cat "$CURRENT_FILE" 2>/dev/null)
     if [ $json = 1 ]; then
@@ -408,19 +438,25 @@ cmd_status() {
         setup_status; setup=$SETUP
         if [ "$setup" != running ] && [ "$setup" != failed ]; then
             ep=$(endpoint)
-            if [ -n "$ep" ]; then
-                metrics=$(curl -fsS --max-time 4 "${ep%/v1}/metrics" 2>/dev/null) && health=1
+            if [ -n "$ep" ] && curl -fsS -o /dev/null --max-time 4 "${ep%/v1}/health" 2>/dev/null; then
+                health=1
+                metrics=$(curl -fsS --max-time 4 "${ep%/v1}/metrics" 2>/dev/null)
+                if [ -z "$(state_get modelId)" ]; then # the id the server answers to
+                    local mid; mid=$(curl -fsS --max-time 4 "$ep/models" 2>/dev/null | jq -r '.data[0].id // empty' 2>/dev/null)
+                    [ -n "$mid" ] && { state_set modelId "$mid"; MODEL_ID=$mid; }
+                fi
             fi
         fi
     fi
 
     local m_up m_ctx m_tok m_dtps m_ptps m_q
-    m_up=$(awk '/^jade_engine_up /{print $2}' <<<"$metrics")
-    m_ctx=$(awk '/^jade_max_context_tokens /{print $2}' <<<"$metrics")
-    m_tok=$(awk '/^jade_completion_tokens_total /{print $2}' <<<"$metrics")
-    m_dtps=$(awk '/^jade_last_decode_tokens_per_second /{print $2}' <<<"$metrics")
-    m_ptps=$(awk '/^jade_last_prefill_tokens_per_second /{print $2}' <<<"$metrics")
-    m_q=$(awk '/^jade_queue_waiting /{print $2}' <<<"$metrics")
+    # jade's names; Strata's /metrics may use others, which then read as unknown
+    m_up=$(awk '/^[a-z]+_engine_up /{print $2; exit}' <<<"$metrics")
+    m_ctx=$(awk '/^[a-z]+_max_context_tokens /{print $2; exit}' <<<"$metrics")
+    m_tok=$(awk '/^[a-z]+_completion_tokens_total /{print $2; exit}' <<<"$metrics")
+    m_dtps=$(awk '/^[a-z]+_last_decode_tokens_per_second /{print $2; exit}' <<<"$metrics")
+    m_ptps=$(awk '/^[a-z]+_last_prefill_tokens_per_second /{print $2; exit}' <<<"$metrics")
+    m_q=$(awk '/^[a-z]+_queue_waiting /{print $2; exit}' <<<"$metrics")
 
     local phase
     case "$st" in
@@ -429,7 +465,7 @@ cmd_status() {
         running)
             if [ "$setup" = running ]; then phase=setup
             elif [ "$setup" = failed ]; then phase=error
-            elif [ "$health" = 1 ] && [ "${m_up:-0}" = 1 ]; then phase=ready
+            elif [ "$health" = 1 ] && [ "${m_up:-1}" = 1 ]; then phase=ready
             else phase=loading; fi ;;
         stopping) phase=stopping ;;
         error|failed) phase=error ;;
@@ -440,14 +476,14 @@ cmd_status() {
     out=$(jq -n \
         --arg box "$BOX_NAME" --arg state "$st" --arg phase "$phase" --arg gpu "$GPU" \
         --arg runStartedAt "$runstart" --arg hourly "$HOURLY_USD" --arg endpoint "$ep" \
-        --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
+        --arg model "$MODEL_ID" --arg ctx "${m_ctx:-$CTX}" --arg setupLine "$SETUP_LINE" --arg runtime "$RUNTIME" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
         --arg tsKey "$(key_kind)" --arg qpos "$qpos" --arg omp "$(omp_state)" \
         --arg gpuTitle "$GPU_TITLE" --argjson stalled "$stalled" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
-        {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
+        {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model, runtime: $runtime,
          endpoint: (if $endpoint == "" then null else $endpoint end),
          contextTokens: ($ctx | num), hourlyUSD: ($hourly | num),
          uptimeSeconds: (if $state == "running" and $runStartedAt != "" then (now - started | floor) else null end),
@@ -472,14 +508,14 @@ cmd_logs() {
         if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
             instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | tail -n "$n"
         else
-            instabox exec "$BOX_NAME" --timeout 20 -- "journalctl -u jade -n $n --no-pager -o cat" 2>/dev/null
+            instabox exec "$BOX_NAME" --timeout 20 -- "journalctl -u $SERVICE -n $n --no-pager -o cat" 2>/dev/null
         fi
         return
     fi
     if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
         instabox jobs logs "$BOX_NAME" "$job" -f
     else
-        instabox ssh "$BOX_NAME" -- 'journalctl -u jade -n 200 -f --no-pager'
+        instabox ssh "$BOX_NAME" -- "journalctl -u $SERVICE -n 200 -f --no-pager"
     fi
 }
 
@@ -495,16 +531,16 @@ cmd_ssh() {
 cmd_pi_config() {
     local ep; ep=$(endpoint)
     [ -n "$ep" ] || die "no endpoint yet"
-    jq -n --arg ep "$ep" --arg m "$JADE_MODEL_ID" --argjson ctx "$QWEN4_MAX_CTX" '{providers: {jade: {
+    jq -n --arg ep "$ep" --arg m "$MODEL_ID" --argjson ctx "$CTX" --arg rt "$RUNTIME" '{providers: {instabox: {
         baseUrl: $ep, api: "openai-completions", apiKey: "local",
         compat: {supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: "max_tokens"},
-        models: [{id: $m, name: "\($m) (jade)", reasoning: true, input: ["text"],
+        models: [{id: $m, name: "\($m) (\($rt))", reasoning: true, input: ["text"],
                   contextWindow: $ctx, maxTokens: 16384,
                   thinkingLevelMap: {off: "none", minimal: "low", low: "low", medium: "medium",
                                      high: "high", xhigh: "xhigh", max: "xhigh"}}]}}}'
 }
 
-# omp (oh-my-pi): add/refresh provider "jade" in models.yml and make it modelRoles.default.
+# omp (oh-my-pi): add/refresh provider "instabox" in models.yml and make it modelRoles.default.
 # `omp off` puts the previous default back. Both files are backed up before each change.
 OMP_DIR="$HOME/.omp/agent"
 cmd_omp() {
@@ -529,14 +565,15 @@ PY
     [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
     cp "$OMP_DIR/models.yml" "$OMP_DIR/models.yml.bak-$stamp" 2>/dev/null || touch "$OMP_DIR/models.yml"
     prev=$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$OMP_DIR/config.yml" | head -1)
-    case "$prev" in jade/*) ;; "") ;; *) printf '%s\n' "$prev" >"$OMP_PREV_FILE" ;; esac
-    OMP_EP="$ep" OMP_MODEL="$JADE_MODEL_ID" OMP_CTX="$QWEN4_MAX_CTX" OMP_GPU="$GPU_TITLE" OMP_BOX="$BOX_NAME" \
+    case "$prev" in instabox/*|jade/*) ;; "") ;; *) printf '%s\n' "$prev" >"$OMP_PREV_FILE" ;; esac
+    OMP_EP="$ep" OMP_MODEL="$MODEL_ID" OMP_CTX="$CTX" OMP_GPU="$GPU_TITLE" OMP_BOX="$BOX_NAME" OMP_RT="$RUNTIME" \
         python3 - "$OMP_DIR/models.yml" "$OMP_DIR/config.yml" <<'PY' || exit 1
 import os, re, sys
 models, config = sys.argv[1], sys.argv[2]
 ep, mid, ctx = os.environ["OMP_EP"], os.environ["OMP_MODEL"], os.environ["OMP_CTX"]
 where = os.environ["OMP_BOX"] + ", instabox " + os.environ["OMP_GPU"]
-block = f"""  jade:
+rt = os.environ["OMP_RT"]
+block = f"""  instabox:
     baseUrl: {ep}
     api: openai-completions
     apiKey: local
@@ -546,45 +583,45 @@ block = f"""  jade:
       maxTokensField: max_tokens
     models:
       - id: {mid}
-        name: {mid} (jade on {where})
+        name: {mid} ({rt} on {where})
         reasoning: true
         contextWindow: {ctx}
         maxTokens: 16384
         input: [text]
 """
 s = open(models).read()
-s = re.sub(r'(?ms)^  jade:\n.*?(?=^  \S|^\S|\Z)', '', s)      # drop an old jade block
+s = re.sub(r'(?ms)^  (?:jade|instabox):\n.*?(?=^  \S|^\S|\Z)', '', s)  # drop an old block of ours
 if not re.search(r'(?m)^providers:', s):
     s = s.rstrip("\n") + ("\n" if s.strip() else "") + "providers:\n"
 s = re.sub(r'(?m)^providers:\n', lambda m: m.group(0) + block, s, count=1)
 open(models, "w").write(s)
 c = open(config).read()
-c, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 jade/' + mid, c)
+c, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 instabox/' + mid, c)
 if not n:
-    c = re.sub(r'(?m)^modelRoles:\n', lambda m: m.group(0) + f"  default: jade/{mid}\n", c, count=1)
+    c = re.sub(r'(?m)^modelRoles:\n', lambda m: m.group(0) + f"  default: instabox/{mid}\n", c, count=1)
 open(config, "w").write(c)
 PY
-    say "omp default is now jade/$JADE_MODEL_ID at $ep (was: ${prev:-unset}; jadebox omp off restores it)"
+    say "omp default is now instabox/$MODEL_ID at $ep (was: ${prev:-unset}; jadebox omp off restores it)"
 }
 
 usage() {
     cat >&2 <<EOF
 usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else the newest)
   set-authkey [--stdin|--clear]  Tailscale auth key or OAuth client secret in Keychain (none: browser login)
-  create [--gpu G] [--name N]  new box, G: rtx5090 (default) or pro6000; jade at ${QWEN4_MAX_CTX} ctx
+  create [--gpu G] [--runtime R] [--name N]  new box on GPU G (jadebox gpus), R: jade or strata
   ls [--json]        boxes this Mac knows, * marks the default
   use NAME           make NAME the default box
-  gpus               GPUs jade runs on, with price
+  gpus               GPUs, runtime and price
   cancel             stop waiting in line for a GPU (a queued create is deleted)
   resume             finish an interrupted create
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node
   status [--json]    state, endpoint, speed, cost
-  logs [--tail N]    follow setup, else jade's journal (--tail: last N lines, no follow)
+  logs [--tail N]    follow setup, else the server's journal (--tail: last N lines, no follow)
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
-  omp [off]          make jade omp's default model (off: restore the previous default)
+  omp [off]          make this box omp's default model (off: restore the previous default)
 EOF
     exit 2
 }

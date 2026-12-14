@@ -8,24 +8,160 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if model.showBoxes || (model.boxes.isEmpty && model.busy == nil) { boxList }
-            if model.needsKey { keyRow }
-            field("Endpoint", s?.endpoint, key: "ep")
-            field("Model", s?.model ?? "Qwen4-35B-A3B", key: "model")
-            metric("Last decode", s?.lastDecodeTps, model.decodeHistory, Theme.decodeLine, delay: 0.18)
-            metric("Prefill", s?.lastPrefillTps, model.prefillHistory, Theme.prefillLine, delay: 0.33)
-            usage
-            if s?.omp != nil, s?.omp != "absent" { ompRow }
-            if let err = model.lastError { errorRow(err) }
-            actions
-            if model.logsOpen { logsDrawer }
+            tabs
+            if machinesTab {
+                machines
+                if model.needsKey { keyRow }
+                if let err = model.lastError { errorRow(err) }
+            } else {
+                header
+                if model.needsKey { keyRow }
+                field("Endpoint", s?.endpoint, key: "ep")
+                field("Model", s?.model ?? "Qwen4-35B-A3B", key: "model")
+                metric("Last decode", s?.lastDecodeTps, model.decodeHistory, Theme.decodeLine, delay: 0.18)
+                metric("Prefill", s?.lastPrefillTps, model.prefillHistory, Theme.prefillLine, delay: 0.33)
+                usage
+                if s?.omp != nil, s?.omp != "absent" { ompRow }
+                if let err = model.lastError { errorRow(err) }
+                actions
+                if model.logsOpen { logsDrawer }
+            }
             footer
         }
         .frame(width: 340)
         .background(Theme.panel)
         .environment(\.colorScheme, .dark)
         .animation(.easeOut(duration: 0.2), value: phase)
+    }
+
+    // MARK: tabs
+
+    /// Machines when asked for, or when there is no box to show.
+    private var machinesTab: Bool { model.showBoxes || (model.boxes.isEmpty && model.busyByBox.isEmpty) }
+
+    private var tabs: some View {
+        HStack(spacing: 16) {
+            tab(model.selected ?? "Box", on: !machinesTab) { model.showBoxes = false }
+                .disabled(model.boxes.isEmpty && model.busyByBox.isEmpty)
+            tab("Machines", on: machinesTab) { model.showBoxes = true }
+            Spacer()
+            if model.runningUSDPerHour > 0 {
+                Text(String(format: "$%.2f/h", model.runningUSDPerHour))
+                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+            }
+        }
+        .padding(.horizontal, 14).frame(height: 32)
+        .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+        .animation(.easeOut(duration: 0.16), value: machinesTab)
+    }
+
+    private func tab(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? Theme.title : Theme.detail)
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if on { Theme.title.frame(height: 1.5) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: machines
+
+    private var machines: some View {
+        VStack(spacing: 0) {
+            ForEach(model.boxes) { b in machineRow(b) }
+            ForEach(pendingCreates, id: \.self) { name in
+                HStack(spacing: 8) {
+                    StatusDot(phase: .starting)
+                    Text(name).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                    Spacer(minLength: 8)
+                    Text(model.busyByBox[name] ?? "").font(.system(size: 11)).foregroundStyle(Theme.detail)
+                }
+                .ruled(v: 10)
+            }
+            ForEach(model.gpus) { g in
+                RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Theme.startText).frame(width: 7)
+                        Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                        Text(g.vram).font(.system(size: 11)).foregroundStyle(Theme.detail)
+                        Spacer(minLength: 8)
+                        Text(g.runtime ?? "jade").font(.system(size: 11)).foregroundStyle(Theme.detail)
+                        Text(String(format: "$%.2f/h", g.hourlyUSD))
+                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .background(Color.black.opacity(0.12))
+    }
+
+    /// Boxes being created that `jadebox ls` does not list yet.
+    private var pendingCreates: [String] {
+        let listed = Set(model.boxes.map(\.box))
+        return model.busyByBox.keys.filter { !listed.contains($0) }.sorted()
+    }
+
+    @ViewBuilder private func machineRow(_ b: BoxSummary) -> some View {
+        let busy = model.busyByBox[b.box]
+        if model.confirmDeleteBox == b.box {
+            HStack(spacing: 8) {
+                Text("Delete \(b.box)?").font(.system(size: 11.5)).foregroundStyle(Theme.stopText)
+                Spacer()
+                ConfirmButton(title: "Cancel", fill: .white.opacity(0.08), text: Theme.name) {
+                    model.confirmDeleteBox = nil
+                }
+                ConfirmButton(title: "Delete", fill: Theme.danger, text: Color(hex: 0x160A09)) {
+                    model.confirmDeleteBox = nil
+                    model.delete(b.box)
+                }
+            }
+            .ruled(v: 10)
+        } else {
+            HStack(spacing: 8) {
+                Button { model.select(b.box) } label: {
+                    HStack(spacing: 8) {
+                        StatusDot(phase: Self.phase(of: b))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(b.box).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                            Text("\(b.gpuTitle) · \(b.runtime ?? "jade") · \(busy ?? Self.title(of: b))")
+                                .font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if let up = b.uptimeSeconds {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(duration(up)).font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(Theme.fieldValue)
+                                Text(b.sessionCostUSD.map { String(format: "$%.2f", $0) } ?? "")
+                                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Group {
+                    if b.phase == "queued" {
+                        GlyphButton(icon: "xmark") { model.cancelQueue(b.box) }.help("Leave the GPU line")
+                    } else if b.state == "stopped" {
+                        GlyphButton(icon: "play.fill", tint: Theme.startText) { model.start(b.box) }.help("Start")
+                    } else {
+                        GlyphButton(icon: "stop.fill", tint: Theme.stopText) { model.stop(b.box) }.help("Stop")
+                            .disabled(b.state != "running")
+                    }
+                    GlyphButton(icon: "trash") { model.confirmDeleteBox = b.box }.help("Delete")
+                }
+                .disabled(busy != nil)
+            }
+            .ruled(v: 10)
+            .background(Color.white.opacity(b.box == model.selected ? 0.04 : 0))
+        }
     }
 
     // MARK: header
@@ -35,20 +171,9 @@ struct PanelView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     StatusDot(phase: phase)
-                    Button { model.showBoxes.toggle() } label: {
-                        HStack(spacing: 5) {
-                            Text(model.boxes.isEmpty && model.busy == nil ? "jadebox" : model.selected ?? s?.box ?? "jadebox")
-                                .font(.system(size: 15, weight: .semibold)).tracking(-0.22)
-                                .foregroundStyle(Theme.title)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(Theme.detail)
-                                .rotationEffect(.degrees(model.showBoxes ? 180 : 0))
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .animation(.easeOut(duration: 0.18), value: model.showBoxes)
+                    Text(model.selected ?? s?.box ?? "jadebox")
+                        .font(.system(size: 15, weight: .semibold)).tracking(-0.22)
+                        .foregroundStyle(Theme.title)
                     Text(model.busy ?? phase.title)
                         .font(.system(size: 12)).foregroundStyle(Theme.name)
                 }
@@ -77,7 +202,7 @@ struct PanelView: View {
         case .queued: tail = s?.queuePosition.map { "#\($0) in line" } ?? "in line"
         default: tail = ctx
         }
-        return "instabox · \(gpu) · \(tail)"
+        return "\(gpu) · \(s?.runtime ?? "jade") · \(tail)"
     }
 
     private var ctx: String {
@@ -102,37 +227,7 @@ struct PanelView: View {
         }
     }
 
-    // MARK: boxes
-
-    private var boxList: some View {
-        VStack(spacing: 0) {
-            ForEach(model.boxes) { b in
-                RowButton(selected: b.box == model.selected) { model.select(b.box) } label: {
-                    HStack(spacing: 8) {
-                        StatusDot(phase: Self.phase(of: b))
-                        Text(b.box).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
-                        Spacer(minLength: 8)
-                        Text("\(b.gpuTitle) · \(Self.title(of: b))")
-                            .font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(1)
-                    }
-                }
-            }
-            ForEach(model.gpus) { g in
-                RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Theme.startText).frame(width: 7)
-                        Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
-                        Text(g.vram).font(.system(size: 11)).foregroundStyle(Theme.detail)
-                        Spacer(minLength: 8)
-                        Text(String(format: "$%.2f/h", g.hourlyUSD))
-                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
-                    }
-                }
-            }
-        }
-        .background(Color.black.opacity(0.12))
-    }
+    // MARK: box states
 
     static func phase(of b: BoxSummary) -> Phase {
         b.phase == "running" ? .ready : Phase(rawValue: b.phase) ?? .unknown
