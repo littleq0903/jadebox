@@ -17,6 +17,7 @@ mkdir -p "$STATE_DIR"
 CURRENT_FILE="$STATE_DIR/current"
 LOG_DIR="$STATE_DIR/logs"
 mkdir -p "$LOG_DIR"
+DEFAULT_MODELS_FILE="$STATE_DIR/default-models.json"
 
 # Actions that change a box keep their messages in logs/jadebox.log (timestamped), as well as on stderr.
 # Secrets never reach stderr: keys go to Keychain or the box's stdin only.
@@ -50,6 +51,21 @@ state_set() { # key value
     local cur='{}'
     [ -f "$STATE" ] && cur=$(cat "$STATE")
     printf '%s' "$cur" | jq --arg k "$1" --arg v "$2" '.[$k] = $v' >"$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# Default model id for GPU $1, or "" (callers fall back to the derived id).
+default_model_for() {
+    [ -f "$DEFAULT_MODELS_FILE" ] || return 0
+    jq -r --arg g "$1" '.[$g] // empty' "$DEFAULT_MODELS_FILE" 2>/dev/null
+}
+
+# Set the default model id for GPU $1. "" (or empty) removes the entry; the file stays a JSON object.
+set_default_model() { # gpu modelId
+    local cur='{}'
+    [ -f "$DEFAULT_MODELS_FILE" ] && cur=$(cat "$DEFAULT_MODELS_FILE")
+    printf '%s' "$cur" | jq --arg g "$1" --arg m "$2" \
+        'if $m == "" then del(.[$g]) else .[$g] = $m end' >"$DEFAULT_MODELS_FILE.tmp" &&
+        mv "$DEFAULT_MODELS_FILE.tmp" "$DEFAULT_MODELS_FILE"
 }
 
 # GPU profile field for $1 (instabox GPU type): 2 template, 3 $/h, 4 title, 5 VRAM.
@@ -135,6 +151,55 @@ key_kind() {
     esac
 }
 
+# This Mac's tailscale, for the Machines tab: the account the boxes join under, and which credential
+# `create` will use for them. The tailscale node itself is not part of jadebox's state.
+cmd_tailscale() {
+    local json kind account tailnet host="" state=""
+    kind=$(key_kind)
+    json=$(tailscale status --json 2>/dev/null) || json=""
+    if [ -n "$json" ]; then
+        account=$(jq -r '
+            (.User // {}) | to_entries | map(select((.value.UserID // .key | tostring) == ((.value.UserID // .key) | tostring)))
+            | map(.value.LoginName // empty) | .[0] // empty' <<<"$json" 2>/dev/null)
+        [ -n "$account" ] || account=$(jq -r '(.User // {}) | to_entries[0].value.LoginName // empty' <<<"$json" 2>/dev/null)
+        tailnet=$(jq -r '.CurrentTailnet.Name // empty' <<<"$json" 2>/dev/null)
+        host=$(jq -r '.Self.DNSName // empty' <<<"$json" 2>/dev/null)
+        state=$(jq -r '.BackendState // empty' <<<"$json" 2>/dev/null)
+    fi
+    jq -n --arg account "$account" --arg tailnet "$tailnet" --arg host "$host" --arg state "$state" --arg key "$kind" \
+        '{account: (if $account == "" then null else $account end),
+          tailnet: (if $tailnet == "" then null else $tailnet end),
+          host: (if $host == "" then null else $host end),
+          state: (if $state == "" then null else $state end),
+          credential: $key}'
+}
+
+# One box's tailnet state, for the Machines tab's machine rows: is it on the tailnet, and how did it
+# join (the saved key, or a browser login)? A box that was deleted or never set up reports "absent".
+cmd_tailscale_box() {
+    local kind st peer=""
+    kind=$(key_kind)
+    st=$(box_json | jq -r '.state // empty' 2>/dev/null)
+    if [ -n "$st" ]; then
+        peer=$(tailscale status --json 2>/dev/null |
+            jq -r --arg h "$TS_HOSTNAME" '[.Peer[]? | select(.HostName == $h)][0].Online // empty' 2>/dev/null)
+    fi
+    jq -n --arg state "$st" --arg peer "$peer" --arg key "$kind" \
+        '{state: (if $state == "" then null else $state end),
+          online: (if $peer == "" then null else ($peer == "true") end),
+          credential: $key}'
+}
+
+# Joins the selected box to the tailnet now (the machine row's Connect): the saved key if there is
+# one, else a browser login. Same path `provision` uses, safe to repeat.
+cmd_tailscale_up() {
+    [ "$(box_json | jq -r .state 2>/dev/null)" = running ] || die "$BOX_NAME is not running"
+    if ts_running; then say "$TS_HOSTNAME is already on the tailnet"; return 0; fi
+    say "joining tailnet as $TS_HOSTNAME"
+    tailscale_up || die "tailscale up failed"
+    say "$TS_HOSTNAME joined the tailnet"
+}
+
 # omp state: "absent" (no omp config), "on" (default is this box's model), "off"
 omp_state() {
     [ -f "$HOME/.omp/agent/config.yml" ] || { echo absent; return; }
@@ -211,18 +276,20 @@ free_name() { # gpu runtime
 }
 
 cmd_create() {
-    local gpu=$DEFAULT_GPU name="" runtime=""
+    local gpu=$DEFAULT_GPU name="" runtime="" model=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --gpu) gpu=$2; shift 2 ;;
             --name) name=$2; shift 2 ;;
             --runtime) runtime=$2; shift 2 ;;
+            --model) model=$2; shift 2 ;;
             *) die "create: unknown option $1" ;;
         esac
     done
     known_gpu "$gpu" || die "GPUs: $(printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF {printf "%s ", $1}')"
     local native; native=$(gpu_field "$gpu" 6); native=${native:-jade}
     [ -n "$runtime" ] || runtime=$native
+    [ -n "$model" ] || model=$(default_model_for "$gpu")
     case "$runtime" in
         strata) ;;
         jade) [ "$native" = jade ] || die "jade runs only on the RTX 5090 and RTX PRO 6000 (--runtime strata on $gpu)" ;;
@@ -236,11 +303,12 @@ cmd_create() {
     select_box "$name"
     state_set gpu "$gpu"
     state_set runtime "$runtime"
+    [ -n "$model" ] && { state_set modelId "$model"; set_default_model "$gpu" "$model"; }
     select_box "$name"
     state_set phase creating
     state_set createPid $$
     printf '%s\n' "$BOX_NAME" >"$CURRENT_FILE"
-    say "creating $BOX_NAME ($GPU_TITLE, $RUNTIME, $TEMPLATE); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
+    say "creating $BOX_NAME ($GPU_TITLE, $RUNTIME, $TEMPLATE, model ${model:-derived}); waits in line up to $GPU_QUEUE_TIMEOUT for a free GPU"
     instabox create --name "$BOX_NAME" --template "$TEMPLATE" --gpu "$GPU" \
         --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 || {
             # the box may still be in line or booting (create was interrupted): leave it to `jadebox resume`
@@ -270,8 +338,10 @@ provision() {
     mkdir "$tmp/jadebox"
     cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
+    # The id the box answers as: MODEL_ID already carries a stored choice; jade reads it as JADE_MODEL_ID.
+    [ "$RUNTIME" = jade ] && JADE_MODEL_ID=$MODEL_ID
     {
-        for v in RUNTIME JADE_REPO JADE_REF JADE_MODEL_ID JADE_PORT IDLE_STOP_MINUTES \
+        for v in RUNTIME JADE_REPO JADE_REF JADE_MODEL_ID MODEL_ID JADE_PORT IDLE_STOP_MINUTES \
             STRATA_INSTALL STRATA_FAMILY STRATA_BUILD; do
             printf '%s=%q\n' "$v" "${!v}"
         done
@@ -368,13 +438,26 @@ cmd_use() {
     printf '%s\n' "$1" >"$CURRENT_FILE"
 }
 
+# One JSON object per GPU profile line, the same eight fields gpu_field reads (1 gpu … 8 ctx).
 cmd_gpus() {
-    printf '%s\n' "$GPU_PROFILES" | awk -F'|' 'NF >= 5' | jq -R -s '
-        [split("\n")[] | select(length > 0) | split("|")
-         | {gpu: .[0], template: .[1], hourlyUSD: (.[2] | tonumber), title: .[3], vram: .[4],
-            runtime: (.[5] // "jade" | if . == "" then "jade" else . end),
-            build: (.[6] // "" | if . == "" then null else . end),
-            contextTokens: (.[7] // "" | if . == "" then null else tonumber end)}]'
+    local rows=""
+    while IFS='|' read -r gpu template hourly title vram runtime build ctx; do
+        [ -n "${gpu//[[:space:]]/}" ] || continue # GPU_PROFILES starts with an empty line
+        local dm
+        if [ "$runtime" = strata ]; then
+            dm="$STRATA_FAMILY-$(printf '%s' "${build:-$STRATA_DEFAULT_BUILD}" | tr '[:upper:]' '[:lower:]')"
+        else
+            dm=$JADE_MODEL_ID
+        fi
+        rows+=$(jq -n --arg gpu "$gpu" --arg template "$template" --arg hourly "$hourly" --arg title "$title" \
+            --arg vram "$vram" --arg runtime "$runtime" --arg build "$build" --arg ctx "$ctx" --arg dm "$dm" \
+            '{gpu: $gpu, template: $template, hourlyUSD: ($hourly | tonumber), title: $title, vram: $vram,
+              runtime: (if $runtime == "" then "jade" else $runtime end),
+              build: (if $build == "" then null else $build end),
+              contextTokens: (if $ctx == "" then null else ($ctx | tonumber) end),
+              defaultModel: $dm}')$'\n'
+    done <<<"$GPU_PROFILES"
+    jq -s '.' <<<"$rows"
 }
 
 # Every box this Mac created or instabox tags as ours, with a cheap phase (no health check).
@@ -480,10 +563,13 @@ cmd_status() {
             if [ -n "$ep" ] && curl -fsS -o /dev/null --max-time 4 "${ep%/v1}/health" 2>/dev/null; then
                 health=1
                 metrics=$(curl -fsS --max-time 4 "${ep%/v1}/metrics" 2>/dev/null)
-                if [ -z "$(state_get modelId)" ]; then # the id the server answers to
-                    local mid; mid=$(curl -fsS --max-time 4 "$ep/models" 2>/dev/null | jq -r '.data[0].id // empty' 2>/dev/null)
-                    [ -n "$mid" ] && { state_set modelId "$mid"; MODEL_ID=$mid; }
+                # the id the server answers to; a stored choice (create --model) stays authoritative
+                local mid; mid=$(state_get modelId)
+                if [ -z "$mid" ]; then
+                    mid=$(curl -fsS --max-time 4 "$ep/models" 2>/dev/null | jq -r '.data[0].id // empty' 2>/dev/null)
+                    [ -n "$mid" ] && state_set modelId "$mid"
                 fi
+                [ -n "$mid" ] && MODEL_ID=$mid
             fi
         fi
     fi
@@ -696,10 +782,13 @@ usage() {
     cat >&2 <<EOF
 usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else the newest)
   set-authkey [--stdin|--clear]  Tailscale auth key or OAuth client secret in Keychain (none: browser login)
-  create [--gpu G] [--runtime R] [--name N]  new box on GPU G (jadebox gpus), R: jade or strata
+  create [--gpu G] [--runtime R] [--name N] [--model M]  new box on GPU G (jadebox gpus), R: jade or strata, M: model id (default: derived)
   ls [--json]        boxes this Mac knows, * marks the default
   use NAME           make NAME the default box
   gpus               GPUs, runtime and price
+  tailscale          this Mac's tailnet account and the credential new boxes will use
+  tailscale-box      this box's tailnet state and how it joined
+  tailscale-up       join this box to the tailnet now (saved key, else a browser login)
   cancel             stop waiting in line for a GPU (a queued create is deleted)
   resume             finish an interrupted create
   start | stop       boot or shut down the box (disks and weights kept)
@@ -743,6 +832,9 @@ case "${1:-}" in
     ls) shift; cmd_ls "$@" ;;
     use) shift; cmd_use "$@" ;;
     gpus) cmd_gpus ;;
+    tailscale) cmd_tailscale ;;
+    tailscale-box) cmd_tailscale_box ;;
+    tailscale-up) cmd_tailscale_up ;;
     start) cmd_start ;;
     stop) cmd_stop ;;
     delete) shift; cmd_delete "$@" ;;

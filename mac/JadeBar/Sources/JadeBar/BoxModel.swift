@@ -42,12 +42,31 @@ struct BoxSummary: Decodable, Equatable, Identifiable {
     var runtime: String?
     var uptimeSeconds: Int?
     var sessionCostUSD: Double?
+    /// This box's tailnet state, from `jadebox tailscale-box`: null until the box exists.
+    var tailscale: BoxTailscale?
     var id: String { box }
+}
+
+/// One box's tailnet state: is it on the tailnet, and which credential it joined with.
+struct BoxTailscale: Decodable, Equatable {
+    var state: String?    // instabox state: running, stopped, …
+    var online: Bool?     // online as a tailscale peer
+    var credential: String? // "none" | "authkey" | "oauth"
 }
 
 struct BoxList: Decodable {
     var current: String?
     var boxes: [BoxSummary]
+}
+
+/// This Mac's tailnet state, from `jadebox tailscale`: the account boxes join under and the
+/// credential `create` will use for them (auth key, OAuth client, or a browser login per box).
+struct TailscaleInfo: Decodable, Equatable {
+    var account: String?    // login name, e.g. you@example.com
+    var tailnet: String?
+    var host: String?
+    var state: String?      // tailscale BackendState: "Running", "Stopped", …
+    var credential: String? // "none" | "authkey" | "oauth"
 }
 
 /// One row of `jadebox gpus`.
@@ -59,6 +78,8 @@ struct GpuOption: Decodable, Equatable, Identifiable {
     var runtime: String?
     var build: String?
     var contextTokens: Int?
+    /// The id this GPU's runtime serves when nothing was chosen (optional: older `jadebox gpus`).
+    var defaultModel: String?
     var id: String { gpu }
 }
 
@@ -98,7 +119,15 @@ final class BoxModel: ObservableObject {
     @Published var status: BoxStatus?
     @Published var boxes: [BoxSummary] = []
     @Published var gpus: [GpuOption] = []
+    /// GPU -> default model id chosen in the Machines tab; empty when never set (create derives it).
+    /// Same file `bin/jadebox` reads and writes: ~/.config/instabox-llm/default-models.json.
+    @Published var defaultModels: [String: String] = [:]
+    /// GPU whose default model is being typed inline in its Model row.
+    @Published var editingModelGpu: String?
+    @Published var modelDraft = ""
     @Published var showBoxes = false
+    /// The Models tab (per-GPU default model selection) is open.
+    @Published var showModels = false
     /// Box the panel shows; every command gets `--box` it.
     @Published var selected: String? = UserDefaults.standard.string(forKey: "box") {
         didSet {
@@ -140,6 +169,31 @@ final class BoxModel: ObservableObject {
             }
             await refresh()
         }
+    }
+
+    /// Joins one box to the tailnet now: the saved key if there is one, else a browser login.
+    /// `connectTailscale` is the no-key path that saves an OAuth client first.
+    func connectTailscaleBox(_ box: String) {
+        guard !connectingTailscale.contains(box) else { return }
+        connectingTailscale.insert(box)
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(jadebox, boxArgs(["tailscale-up"], box: box))
+            if out?.code != 0 { lastError = out?.stderrTail ?? "Tailscale join failed" }
+            connectingTailscale.remove(box)
+            await refreshTailscale()
+        }
+    }
+
+    /// Per-box tailnet state for every known box (the machine rows' status line).
+    private func refreshTailscale() async {
+        var out: [String: BoxTailscale] = [:]
+        for b in boxes {
+            guard let r = try? await Self.run(jadebox, boxArgs(["tailscale-box"], box: b.box)), r.code == 0,
+                  let info = try? JSONDecoder().decode(BoxTailscale.self, from: Data(r.stdout.utf8)) else { continue }
+            out[b.box] = info
+        }
+        tailscaleByBox = out
     }
 
     func setOmp(_ on: Bool) {
@@ -244,6 +298,12 @@ final class BoxModel: ObservableObject {
     private var previousState: String?
     /// What the saved Tailscale key is: "none" (browser login), "authkey" or "oauth". Not per box.
     @Published var keyKind: String?
+    /// This Mac's tailnet account and the credential new boxes will use. Not per box.
+    @Published var tailscale: TailscaleInfo?
+    /// Boxes whose tailnet join is being fixed up (Connect on a machine row).
+    @Published var connectingTailscale: Set<String> = []
+    /// Per-box tailnet state, keyed by box name (from `jadebox tailscale-box`).
+    @Published var tailscaleByBox: [String: BoxTailscale] = [:]
 
     /// Shown next to the menu bar icon.
     @Published var menuBarMetric = MenuBarMetric(rawValue: UserDefaults.standard.string(forKey: "menuBarMetric") ?? "") ?? .none {
@@ -285,6 +345,7 @@ final class BoxModel: ObservableObject {
         let fromPlist = Bundle.main.object(forInfoDictionaryKey: "JadeboxPath") as? String
         jadebox = UserDefaults.standard.string(forKey: "jadeboxPath") ?? fromPlist ?? "jadebox"
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        loadDefaultModels()
         startPolling()
     }
 
@@ -317,6 +378,10 @@ final class BoxModel: ObservableObject {
         if let out = try? await Self.run(jadebox, ["key-kind"]), out.code == 0 {
             keyKind = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if let out = try? await Self.run(jadebox, ["tailscale"]), out.code == 0,
+           let info = try? JSONDecoder().decode(TailscaleInfo.self, from: Data(out.stdout.utf8)) {
+            tailscale = info
+        }
         if gpus.isEmpty, let out = try? await Self.run(jadebox, ["gpus"]), out.code == 0 {
             gpus = (try? JSONDecoder().decode([GpuOption].self, from: Data(out.stdout.utf8))) ?? []
         }
@@ -329,6 +394,7 @@ final class BoxModel: ObservableObject {
                 if next != selected { selected = next; return }   // switched() refreshes again
             }
         }
+        await refreshTailscale()
         let asked = selected
         guard let out = try? await Self.run(jadebox, boxArgs(["status", "--json"])), out.code == 0,
               let s = try? JSONDecoder().decode(BoxStatus.self, from: Data(out.stdout.utf8)),
@@ -370,11 +436,45 @@ final class BoxModel: ObservableObject {
         boxes.filter { $0.state == "running" }.reduce(0) { $0 + $1.hourlyUSD }
     }
 
+    /// Default model id shown for GPU `gpu`: the stored choice, else the derived one from `gpus`.
+    func defaultModel(for gpu: String) -> String? {
+        defaultModels[gpu] ?? gpus.first { $0.gpu == gpu }?.defaultModel
+    }
+
+    /// Set (or clear, when `id` is nil or empty) the default model for GPU `gpu`.
+    func setDefaultModel(_ gpu: String, _ id: String?) {
+        let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty { defaultModels.removeValue(forKey: gpu) } else { defaultModels[gpu] = trimmed }
+        persistDefaultModels()
+    }
+
+    private var defaultModelsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/instabox-llm/default-models.json")
+    }
+
+    private func loadDefaultModels() {
+        guard let data = try? Data(contentsOf: defaultModelsURL),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+        defaultModels = dict
+    }
+
+    private func persistDefaultModels() {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: defaultModels, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: defaultModelsURL, options: [.atomic])
+        } catch {
+            lastError = "Could not save the default model: \(error.localizedDescription)"
+        }
+    }
+
     func create(gpu: String) {
         let name = newName(gpu)
         showBoxes = false
         resumeTried.remove(name)
-        perform("Creating", ["create", "--gpu", gpu, "--name", name], box: name)
+        loadDefaultModels()   // a create from the terminal may have changed the stored default
+        var args = ["create", "--gpu", gpu, "--name", name]
+        if let m = defaultModels[gpu], !m.isEmpty { args += ["--model", m] }
+        perform("Creating", args, box: name)
         selected = name
     }
 

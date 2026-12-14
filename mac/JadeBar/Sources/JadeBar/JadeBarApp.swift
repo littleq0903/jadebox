@@ -143,14 +143,18 @@ enum Snapshot {
                               phase: "queued", hourlyUSD: 3.19, queuePosition: 2, runtime: "jade")]
         let one = [two[0]]
         let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
-            ("ready", base, one, false), ("machines", base, two, true), ("stopped", stopped, one, false),
-            ("empty", absent, [], false), ("queued", queued, one, false), ("setup", setup, one, false),
-            ("logs", setup, one, true)]
+            ("ready", base, one, false), ("machines", base, two, true), ("models", base, two, false),
+            ("stopped", stopped, one, false), ("empty", absent, [], false), ("queued", queued, one, false),
+            ("setup", setup, one, false), ("logs", setup, one, true)]
         for (name, st, boxes, open) in states {
             let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
                              prefill: name == "ready" ? prefill : [],
                              boxes: boxes, gpus: gpus, showBoxes: open)
             m.keyKind = name == "empty" ? "none" : "oauth"
+            m.tailscale = TailscaleInfo(account: "you@example.com", tailnet: "example.com",
+                                        host: "your-mac.tail1234.ts.net.", state: "Running",
+                                        credential: m.keyKind ?? "none")
+            if name == "models" { m.showModels = true }
             if name == "logs" {
                 m.logsOpen = true; m.logsFromMachines = true
                 m.logLines = (1...30).map { "==> 11:1\($0 % 10):0\($0 % 10) loading layer \($0)/40  vram \(Double($0) * 0.98) GiB" } + ["ok  jade ready"]

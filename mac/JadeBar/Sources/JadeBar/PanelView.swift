@@ -13,9 +13,11 @@ struct PanelView: View {
                 logsPage
             } else {
             tabs
-            if machinesTab {
+            if modelsTab {
+                models
+                if let err = model.lastError { errorRow(err) }
+            } else if machinesTab {
                 machines
-                if model.needsKey { keyRow }
                 if let err = model.lastError { errorRow(err) }
             } else {
                 header
@@ -41,14 +43,20 @@ struct PanelView: View {
 
     // MARK: tabs
 
-    /// Machines when asked for, or when there is no box to show.
-    private var machinesTab: Bool { model.showBoxes || (model.boxes.isEmpty && model.busyByBox.isEmpty) }
+    /// The Models tab: the per-GPU default model selection.
+    private var modelsTab: Bool { model.showModels }
+
+    /// Machines when asked for, or when there is no box to show; never while the Models tab is open.
+    private var machinesTab: Bool {
+        !modelsTab && (model.showBoxes || (model.boxes.isEmpty && model.busyByBox.isEmpty))
+    }
 
     private var tabs: some View {
-        HStack(spacing: 16) {
-            tab(model.selected ?? "Box", on: !machinesTab) { model.showBoxes = false }
+        HStack(spacing: 12) {
+            tab(model.selected ?? "Box", on: !machinesTab && !modelsTab) { model.showBoxes = false; model.showModels = false }
                 .disabled(model.boxes.isEmpty && model.busyByBox.isEmpty)
-            tab("Machines", on: machinesTab) { model.showBoxes = true }
+            tab("Machines", on: machinesTab) { model.showBoxes = true; model.showModels = false }
+            tab("Models", on: modelsTab) { model.showModels = true }
             Spacer()
             if model.runningUSDPerHour > 0 {
                 Text(String(format: "$%.2f/h", model.runningUSDPerHour))
@@ -57,7 +65,7 @@ struct PanelView: View {
         }
         .padding(.horizontal, 14).frame(height: 32)
         .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
-        .animation(.easeOut(duration: 0.16), value: machinesTab)
+        .animation(.easeOut(duration: 0.16), value: machinesTab || modelsTab)
     }
 
     private func tab(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
@@ -88,7 +96,7 @@ struct PanelView: View {
                 }
                 .ruled(v: 10)
             }
-            if model.keyKind == "none", !model.editingKey { tailscaleRow }
+            tailscaleRow
             ForEach(model.gpus) { g in
                 RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
                     HStack(spacing: 8) {
@@ -108,15 +116,88 @@ struct PanelView: View {
         .background(Color.black.opacity(0.12))
     }
 
-    /// No key saved: each new box asks for a browser login. Connect sets up an OAuth client instead.
+    /// The tailnet this Mac is on and the credential new boxes will join with: auth key, OAuth client,
+    /// or (no key saved) a browser login per box. Connect sets up an OAuth client instead.
     private var tailscaleRow: some View {
-        HStack(spacing: 8) {
-            Text("Tailscale").font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+        let ts = model.tailscale
+        let cred: String
+        switch ts?.credential ?? model.keyKind ?? "none" {
+        case "oauth": cred = "OAuth client"
+        case "authkey": cred = "Auth key"
+        default: cred = "Browser login"
+        }
+        let account = ts?.account
+        let online = ts?.state == "Running"
+        return HStack(spacing: 8) {
+            Theme.label("Tailscale").frame(width: 54, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account ?? (ts?.tailnet ?? "not logged in"))
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.name)
+                    .lineLimit(1).truncationMode(.tail)
+                Text("\(online ? "authenticated" : "offline") · \(cred)")
+                    .font(.system(size: 11)).foregroundStyle(online ? Theme.ready : Theme.detail)
+            }
             Spacer(minLength: 8)
-            ConfirmButton(title: "Connect", fill: .white.opacity(0.08), text: Theme.name) { model.connectTailscale() }
-                .help("Create an OAuth client with the auth_keys write scope and tag:llm, then paste its secret here")
         }
         .ruled(v: 10)
+    }
+
+    // MARK: models
+
+    /// Default model per GPU; every later create on that GPU serves it (the Machines tab's GPU rows).
+    private var models: some View {
+        VStack(spacing: 0) {
+            ForEach(model.gpus) { g in defaultModelRow(g) }
+            if model.gpus.isEmpty {
+                Text("No GPUs known yet").font(.system(size: 12)).foregroundStyle(Theme.detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+            } else {
+                Text("New boxes on that GPU serve this model")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+        }
+        .background(Color.black.opacity(0.12))
+    }
+
+    /// One GPU's default model: the stored choice, else the id this GPU's runtime derives. Click to change.
+    @ViewBuilder private func defaultModelRow(_ g: GpuOption) -> some View {
+        let stored = model.defaultModels[g.gpu]
+        let derived = g.defaultModel
+        HStack(spacing: 8) {
+            Theme.label("Model").frame(width: 54, alignment: .leading)
+            Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.name)
+            Spacer(minLength: 8)
+            if model.editingModelGpu == g.gpu {
+                TextField("model id", text: $model.modelDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Theme.fieldValue)
+                    .frame(width: 150)
+                    .onSubmit {
+                        model.setDefaultModel(g.gpu, model.modelDraft)
+                        model.editingModelGpu = nil
+                    }
+                GlyphButton(icon: "xmark") { model.editingModelGpu = nil; model.modelDraft = "" }
+                    .help("Cancel")
+            } else {
+                Menu {
+                    if let derived, !derived.isEmpty {
+                        Button("Derived (\(derived))") { model.setDefaultModel(g.gpu, nil) }
+                    }
+                    Button("Choose…") { model.editingModelGpu = g.gpu; model.modelDraft = stored ?? "" }
+                } label: {
+                    Text(stored ?? derived ?? "–")
+                        .font(.system(size: 11.5).monospacedDigit())
+                        .foregroundStyle(stored == nil ? Theme.detail : Theme.fieldValue)
+                        .lineLimit(1)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+        }
+        .ruled(v: 8)
     }
 
     /// Boxes being created that `jadebox ls` does not list yet.
@@ -149,6 +230,10 @@ struct PanelView: View {
                             Text(b.box).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
                             Text("\(b.gpuTitle) · \(b.runtime ?? "jade") · \(busy ?? Self.title(of: b))")
                                 .font(.system(size: 11)).foregroundStyle(Theme.detail).lineLimit(1)
+                            if let ts = model.tailscaleByBox[b.box], b.state == "running" {
+                                Text(ts.online == true ? "on tailnet" : "not on tailnet")
+                                    .font(.system(size: 10)).foregroundStyle(ts.online == true ? Theme.ready : Theme.detail)
+                            }
                         }
                         Spacer(minLength: 8)
                         if let up = b.uptimeSeconds {
@@ -171,6 +256,13 @@ struct PanelView: View {
                     } else {
                         GlyphButton(icon: "stop.fill", tint: Theme.stopText) { model.stop(b.box) }.help("Stop")
                             .disabled(b.state != "running")
+                    }
+                    if b.state == "running", model.tailscaleByBox[b.box]?.online != true {
+                        GlyphButton(icon: "network", tint: model.connectingTailscale.contains(b.box) ? Theme.detail : Theme.startText) {
+                            model.connectTailscaleBox(b.box)
+                        }
+                        .disabled(model.connectingTailscale.contains(b.box))
+                        .help(model.connectingTailscale.contains(b.box) ? "Joining the tailnet…" : "Join this box to the tailnet")
                     }
                     GlyphButton(icon: "text.alignleft") { model.openLogs(b.box) }.help("Logs")
                     GlyphButton(icon: "trash") { model.confirmDeleteBox = b.box }.help("Delete")

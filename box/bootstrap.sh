@@ -159,7 +159,7 @@ phase_strata() {
     local strata; strata=$(command -v strata) || { echo "strata not installed" >&2; exit 1; }
     "$strata" --version
 
-    log "Strata: Qwen4-35B-A3B $STRATA_BUILD, ${QWEN4_MAX_CTX} ctx (download + first load)"
+    log "Strata: ${MODEL_ID:-$STRATA_FAMILY-$STRATA_BUILD}, ${QWEN4_MAX_CTX} ctx (download + first load)"
     "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
         --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui
 
@@ -169,7 +169,7 @@ phase_strata() {
     else
     sudo tee /etc/systemd/system/strata-instabox.service >/dev/null <<EOF
 [Unit]
-Description=Strata serving Qwen4-35B-A3B on 127.0.0.1:${JADE_PORT}
+Description=Strata serving ${MODEL_ID:-$STRATA_FAMILY} on 127.0.0.1:${JADE_PORT}
 After=network-online.target
 Wants=network-online.target
 
