@@ -216,12 +216,14 @@ setup_status() {
 
 cmd_status() {
     local json=0; [ "${1:-}" = "--json" ] && json=1
-    local box st="absent" setup="" ep="" health=0 metrics="" runstart="" guest="" oom=0
+    local box st="absent" setup="" ep="" health=0 metrics="" runstart="" guest="" oom=0 queue="" qpos=""
     if box=$(box_json); then
         st=$(jq -r .state <<<"$box")
         runstart=$(jq -r '.runStartedAt // empty' <<<"$box")
         guest=$(jq -r '.guestUser // empty' <<<"$box")
         oom=$(jq -r '.oomKills // 0' <<<"$box")
+        queue=$(jq -r '.queue.state // empty' <<<"$box")
+        qpos=$(jq -r '.queue.position // empty' <<<"$box")
     fi
     if [ "$st" = running ]; then
         setup_status; setup=$SETUP
@@ -244,7 +246,7 @@ cmd_status() {
     local phase
     case "$st" in
         absent) phase=absent ;;
-        stopped) phase=stopped ;;
+        stopped) if [ "$queue" = queued ]; then phase=queued; else phase=stopped; fi ;;
         running)
             if [ "$setup" = running ]; then phase=setup
             elif [ "$setup" = failed ]; then phase=error
@@ -262,7 +264,7 @@ cmd_status() {
         --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
-        --arg tsKey "$(key_kind)" --arg omp "$(omp_state)" '
+        --arg tsKey "$(key_kind)" --arg qpos "$qpos" --arg omp "$(omp_state)" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
         {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
@@ -273,7 +275,7 @@ cmd_status() {
          setupLine: (if $setupLine == "" then null else $setupLine end),
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
-         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp}')
+         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp, queuePosition: ($qpos | num)}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
                (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
@@ -284,6 +286,15 @@ cmd_status() {
 
 cmd_logs() {
     local job; job=$(state_get setupJob)
+    if [ "${1:-}" = "--tail" ]; then # last N lines, no follow (JadeBar's logs drawer)
+        local n=${2:-40}
+        if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
+            instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | tail -n "$n"
+        else
+            instabox exec "$BOX_NAME" --timeout 20 -- "journalctl -u jade -n $n --no-pager -o cat" 2>/dev/null
+        fi
+        return
+    fi
     if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
         instabox jobs logs "$BOX_NAME" "$job" -f
     else
@@ -382,7 +393,7 @@ usage: jadebox <command>
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node
   status [--json]    state, endpoint, speed, cost
-  logs               follow setup, else jade's journal
+  logs [--tail N]    follow setup, else jade's journal (--tail: last N lines, no follow)
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
@@ -398,7 +409,7 @@ case "${1:-}" in
     stop) cmd_stop ;;
     delete) shift; cmd_delete "$@" ;;
     status) shift; cmd_status "$@" ;;
-    logs) cmd_logs ;;
+    logs) shift; cmd_logs "$@" ;;
     ssh) shift; cmd_ssh "$@" ;;
     endpoint) endpoint; echo ;;
     pi-config) cmd_pi_config ;;

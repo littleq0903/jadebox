@@ -1,0 +1,1128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JadeBar — macOS Menu Bar App</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --stage: #0a0a0c;
+      --menubar-bg: rgba(5, 5, 5, 0.72);
+      --menubar-text: #cccccc;
+      --menubar-icon: #eeeeee;
+
+      --panel-bg: rgba(46, 45, 43, 0.94);
+      --panel-border: #454443;
+      --panel-rule: #484744;
+      --panel-title: #eeeeee;
+      --panel-name: #d5d5d3;
+      --panel-detail: #9c9c99;
+
+      --field-label: #686865;
+      --field-value: #c6c6c2;
+      --copy-glyph: #8c8c89;
+
+      --status-ready: #62bd84;
+      --status-busy: #a4956e;
+      --status-stopped: #686865;
+
+      --stop-bg: rgba(198, 118, 111, 0.18);
+      --stop-bg-hover: rgba(198, 118, 111, 0.28);
+      --stop-border: rgba(198, 118, 111, 0.42);
+      --stop-text: #e2a29c;
+
+      --start-bg: rgba(98, 189, 132, 0.18);
+      --start-bg-hover: rgba(98, 189, 132, 0.28);
+      --start-border: rgba(98, 189, 132, 0.42);
+      --start-text: #8cd6a7;
+
+      --metric-label: #747470;
+      --metric-value: #e3e3df;
+      --metric-unit: #6b6b67;
+      --spark-grid: #3d3c39;
+      --decode-line: #7096b3;
+      --prefill-line: #a4956e;
+
+      --switch-track: #5a5956;
+      --switch-track-on: #62bd84;
+      --switch-knob: #dddddd;
+
+      --muted: #999999;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: var(--stage);
+      font-family: var(--font-sans);
+      color: var(--panel-title);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      user-select: none;
+    }
+
+    /* Plain macOS Desktop Wallpaper */
+    .desktop {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background:
+        radial-gradient(ellipse 75% 65% at 50% 82%, #141137 0%, #0d0b21 44%, #0a0a0c 82%),
+        #0a0a0c;
+      overflow: hidden;
+    }
+
+    /* Subtle screensaver grain */
+    .desktop::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.045;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* macOS Menu Bar */
+    .menubar {
+      position: relative;
+      z-index: 20;
+      height: 32px;
+      width: 100%;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--menubar-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 12.5px;
+      color: var(--menubar-text);
+    }
+
+    .menubar-left,
+    .menubar-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .menubar-left .apple-glyph {
+      color: var(--menubar-icon);
+      display: flex;
+      align-items: center;
+    }
+
+    .menubar-left span {
+      cursor: default;
+      line-height: 1;
+    }
+
+    .menubar-left span.app-name {
+      font-weight: 600;
+      color: var(--menubar-icon);
+    }
+
+    .menubar-right {
+      gap: 12px;
+      color: var(--menubar-icon);
+    }
+
+    .menubar-icon-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 5px;
+      border: none;
+      background: transparent;
+      color: var(--menubar-icon);
+      cursor: pointer;
+      transition: background-color 140ms ease;
+    }
+
+    .menubar-icon-btn:hover,
+    .menubar-icon-btn.active {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .menubar-icon-btn .status-pip {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--status-ready);
+      margin-left: 5px;
+      transition: background-color 200ms ease;
+    }
+
+    .menubar-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--menubar-icon);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .menubar-clock {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--menubar-icon);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+
+    /* Panel Anchor Container */
+    .panel-anchor {
+      position: absolute;
+      top: 40px;
+      right: 176px;
+      z-index: 30;
+    }
+
+    /* JadeBar Dropdown Panel */
+    .panel {
+      width: 340px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      box-shadow:
+        0 20px 50px rgba(0, 0, 0, 0.55),
+        0 3px 10px rgba(0, 0, 0, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+      transform-origin: top center;
+      opacity: 0;
+      transform: translateY(-12px) scale(0.985);
+      transition:
+        opacity 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+        transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+      pointer-events: none;
+    }
+
+    .panel.open {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    /* Panel Header / Box Row */
+    .panel-header {
+      padding: 15px 14px 13px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--panel-rule);
+    }
+
+    .box-identity {
+      min-width: 0;
+    }
+
+    .box-title-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      line-height: 20px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-ready);
+      flex-shrink: 0;
+      box-shadow: 0 0 0 3px rgba(98, 189, 132, 0.16);
+      transition: background-color 200ms ease, box-shadow 200ms ease;
+    }
+
+    .status-dot.busy {
+      background: var(--status-busy);
+      box-shadow: 0 0 0 3px rgba(164, 149, 110, 0.18);
+      animation: pulse-dot 1.4s ease-in-out infinite;
+    }
+
+    .status-dot.stopped {
+      background: var(--status-stopped);
+      box-shadow: none;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    .box-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--panel-title);
+      letter-spacing: -0.015em;
+    }
+
+    .box-state {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--panel-name);
+    }
+
+    .box-detail {
+      margin-top: 3px;
+      padding-left: 14px;
+      font-size: 11px;
+      line-height: 14px;
+      color: var(--panel-detail);
+      letter-spacing: 0.01em;
+    }
+
+    /* Primary Action Button (Stop / Start / Create) */
+    .primary-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--stop-border);
+      background: var(--stop-bg);
+      color: var(--stop-text);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+    }
+
+    .primary-btn:hover {
+      background: var(--stop-bg-hover);
+    }
+
+    .primary-btn:active {
+      transform: translateY(1px);
+    }
+
+    .primary-btn.is-start {
+      background: var(--start-bg);
+      border-color: var(--start-border);
+      color: var(--start-text);
+    }
+
+    .primary-btn.is-start:hover {
+      background: var(--start-bg-hover);
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    /* Field Rows (Endpoint, Model) */
+    .field-row {
+      display: grid;
+      grid-template-columns: 74px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--panel-rule);
+    }
+
+    .field-label {
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--field-label);
+    }
+
+    .field-value {
+      font-size: 12.5px;
+      line-height: 18px;
+      color: var(--field-value);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      user-select: text;
+    }
+
+    .field-value.muted-val {
+      color: var(--field-label);
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--copy-glyph);
+      cursor: pointer;
+      transition: color 140ms ease, background-color 140ms ease;
+    }
+
+    .copy-btn:hover {
+      color: var(--panel-title);
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .copy-btn.copied {
+      color: var(--status-ready);
+    }
+
+    /* Metric Rows (Decode, Prefill) */
+    .metric-row {
+      display: grid;
+      grid-template-columns: 42% 58%;
+      align-items: center;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--panel-rule);
+      transition: opacity 200ms ease;
+    }
+
+    .metric-row.dimmed {
+      opacity: 0.35;
+    }
+
+    .metric-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .metric-label {
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--metric-label);
+    }
+
+    .metric-reading {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-value {
+      font-size: 16px;
+      font-weight: 500;
+      line-height: 20px;
+      color: var(--metric-value);
+      letter-spacing: -0.02em;
+    }
+
+    .metric-unit {
+      font-size: 10.5px;
+      color: var(--metric-unit);
+    }
+
+    .sparkline-wrap {
+      width: 100%;
+      height: 44px;
+      display: flex;
+      align-items: center;
+    }
+
+    .sparkline-svg {
+      width: 100%;
+      height: 44px;
+      overflow: visible;
+    }
+
+    .spark-path {
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 260;
+      stroke-dashoffset: 260;
+    }
+
+    .panel.open .spark-path.decode-line {
+      stroke: var(--decode-line);
+      transition: stroke-dashoffset 700ms cubic-bezier(0.22, 0.8, 0.25, 1) 180ms;
+      stroke-dashoffset: 0;
+    }
+
+    .panel.open .spark-path.prefill-line {
+      stroke: var(--prefill-line);
+      transition: stroke-dashoffset 700ms cubic-bezier(0.22, 0.8, 0.25, 1) 330ms;
+      stroke-dashoffset: 0;
+    }
+
+    /* Usage Row (Uptime + Session Cost) */
+    .usage-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--panel-rule);
+      transition: opacity 200ms ease;
+    }
+
+    .usage-row.dimmed {
+      opacity: 0.35;
+    }
+
+    .usage-col {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .usage-sub {
+      font-size: 10.5px;
+      color: var(--metric-unit);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Switch Row (omp default) */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--panel-rule);
+    }
+
+    .switch-label {
+      font-size: 12px;
+      color: var(--panel-name);
+    }
+
+    .switch-btn {
+      position: relative;
+      width: 28px;
+      height: 16px;
+      border-radius: 999px;
+      border: none;
+      background: var(--switch-track);
+      cursor: pointer;
+      padding: 0;
+      transition: background-color 180ms ease;
+    }
+
+    .switch-btn[aria-checked="true"] {
+      background: var(--switch-track-on);
+    }
+
+    .switch-knob {
+      position: absolute;
+      top: 1px;
+      left: 1px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--switch-knob);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      transition: transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .switch-btn[aria-checked="true"] .switch-knob {
+      transform: translateX(12px);
+    }
+
+    /* Secondary Actions Row */
+    .actions-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--panel-rule);
+    }
+
+    .actions-group {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .sec-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--panel-detail);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 130ms ease, color 130ms ease;
+    }
+
+    .sec-btn:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--panel-title);
+    }
+
+    .sec-btn.danger:hover {
+      background: rgba(198, 118, 111, 0.16);
+      color: var(--stop-text);
+    }
+
+    /* Inline Delete Confirmation */
+    .confirm-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 2px 4px;
+    }
+
+    .confirm-bar.visible {
+      display: flex;
+    }
+
+    .confirm-text {
+      font-size: 11.5px;
+      color: var(--stop-text);
+    }
+
+    .confirm-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .confirm-cancel,
+    .confirm-delete {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 5px;
+      border: none;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .confirm-cancel {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--panel-name);
+    }
+
+    .confirm-cancel:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .confirm-delete {
+      background: #c6766f;
+      color: #160a09;
+    }
+
+    .confirm-delete:hover {
+      background: #d4837c;
+    }
+
+    /* Inline Logs Drawer */
+    .logs-drawer {
+      display: none;
+      padding: 10px 14px;
+      background: rgba(18, 18, 17, 0.72);
+      border-bottom: 1px solid var(--panel-rule);
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 10.5px;
+      line-height: 1.55;
+      color: #9c9c99;
+      max-height: 96px;
+      overflow-y: auto;
+    }
+
+    .logs-drawer.visible {
+      display: block;
+    }
+
+    .logs-drawer .log-ok {
+      color: var(--status-ready);
+    }
+
+    /* Branding Footer */
+    .panel-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 14px 10px;
+    }
+
+    .brand-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .brand-link img {
+      width: 15px;
+      height: 15px;
+      border-radius: 3.5px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .toast-msg {
+      font-size: 10.5px;
+      color: var(--status-ready);
+      opacity: 0;
+      transition: opacity 160ms ease;
+    }
+
+    .toast-msg.visible {
+      opacity: 1;
+    }
+
+    /* Responsive adjustments for smaller viewports */
+    @media (max-width: 640px) {
+      .menubar-left span:not(.app-name) {
+        display: none;
+      }
+      .panel-anchor {
+        right: 50%;
+        transform: translateX(50%);
+      }
+      .panel {
+        width: min(340px, calc(100vw - 24px));
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .panel,
+      .spark-path,
+      .switch-knob,
+      .status-dot {
+        transition: none !important;
+        animation: none !important;
+      }
+      .spark-path {
+        stroke-dashoffset: 0 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="desktop" aria-label="macOS desktop with JadeBar menu bar panel">
+    <!-- macOS Menu Bar -->
+    <header class="menubar" role="banner">
+      <div class="menubar-left">
+        <span class="apple-glyph" aria-hidden="true">
+          <svg width="13" height="15" viewBox="0 0 14 17" fill="currentColor">
+            <path d="M11.6 9.1c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7 1 1.5 2.1 2.5 2 1 0 1.4-.7 2.6-.7 1.2 0 1.5.7 2.6.7 1.1 0 1.8-1 2.4-2 .8-1.1 1.1-2.2 1.1-2.3-.1 0-2.1-.8-2.1-3zM9.5 3.1c.6-.7 1-1.7.9-2.7-.8 0-1.8.6-2.4 1.3-.5.6-1 1.6-.9 2.6.9.1 1.8-.5 2.4-1.2z"/>
+          </svg>
+        </span>
+        <span class="app-name">Finder</span>
+        <span>File</span>
+        <span>Edit</span>
+        <span>View</span>
+        <span>Go</span>
+        <span>Window</span>
+        <span>Help</span>
+      </div>
+
+      <div class="menubar-right">
+        <!-- JadeBar Menu Bar Icon -->
+        <button
+          id="menubarToggle"
+          class="menubar-icon-btn active"
+          aria-expanded="true"
+          aria-controls="jadebarPanel"
+          aria-label="Toggle JadeBar panel"
+          title="JadeBar"
+        >
+          <svg width="15" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="18" x2="10" y2="6" />
+            <line x1="9" y1="18" x2="15" y2="6" />
+            <line x1="14" y1="18" x2="20" y2="6" />
+          </svg>
+          <span id="menubarPip" class="status-pip" aria-hidden="true"></span>
+        </button>
+
+        <!-- Wi-Fi -->
+        <span class="menubar-status" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+            <circle cx="12" cy="19.5" r="1" fill="currentColor" />
+          </svg>
+        </span>
+
+        <!-- Battery -->
+        <span class="menubar-status" aria-hidden="true">
+          <svg width="18" height="12" viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="1.5" y="2" width="18" height="10" rx="2.5" />
+            <rect x="3.5" y="4" width="12.5" height="6" rx="1" fill="currentColor" stroke="none" />
+            <line x1="22" y1="5" x2="22" y2="9" />
+          </svg>
+        </span>
+
+        <!-- Control Center -->
+        <span class="menubar-status" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="8" x2="20" y2="8" />
+            <circle cx="9" cy="8" r="2.2" fill="currentColor" />
+            <line x1="4" y1="16" x2="20" y2="16" />
+            <circle cx="15" cy="16" r="2.2" fill="currentColor" />
+          </svg>
+        </span>
+
+        <span class="menubar-clock">Tue Jun 23 &nbsp;11:22 AM</span>
+      </div>
+    </header>
+
+    <!-- JadeBar Dropdown Panel -->
+    <div class="panel-anchor">
+      <section id="jadebarPanel" class="panel" role="dialog" aria-label="JadeBar GPU Control Panel">
+        <!-- Header: Box State + Primary Action -->
+        <div class="panel-header">
+          <div class="box-identity">
+            <div class="box-title-line">
+              <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+              <span class="box-name">jadebox</span>
+              <span id="boxStateText" class="box-state">Ready</span>
+            </div>
+            <div id="boxDetailText" class="box-detail">instabox · RTX 5090 · 1M ctx</div>
+          </div>
+
+          <button id="primaryActionBtn" class="primary-btn" type="button">
+            <svg id="primaryActionIcon" width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <rect x="2" y="2" width="8" height="8" rx="1.5" />
+            </svg>
+            <span id="primaryActionLabel">Stop</span>
+          </button>
+        </div>
+
+        <!-- Endpoint Row -->
+        <div class="field-row">
+          <span class="field-label">Endpoint</span>
+          <span id="endpointVal" class="field-value" title="https://jade-5090.tail1234.ts.net/v1">https://jade-5090.tail1234.ts.net/v1</span>
+          <button class="copy-btn" type="button" data-copy="https://jade-5090.tail1234.ts.net/v1" aria-label="Copy endpoint">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Model Row -->
+        <div class="field-row">
+          <span class="field-label">Model</span>
+          <span id="modelVal" class="field-value">Qwen4-35B-A3B</span>
+          <button class="copy-btn" type="button" data-copy="Qwen4-35B-A3B" aria-label="Copy model name">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="11" height="11" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Last Decode Metric -->
+        <div id="decodeRow" class="metric-row">
+          <div class="metric-meta">
+            <span class="metric-label">Last decode</span>
+            <div class="metric-reading">
+              <span id="decodeVal" class="metric-value">612</span>
+              <span class="metric-unit">tok/s</span>
+            </div>
+          </div>
+          <div class="sparkline-wrap" role="img" aria-label="Decode speed sparkline holding steady around 612 tokens per second">
+            <svg class="sparkline-svg" viewBox="0 0 180 44" preserveAspectRatio="none">
+              <line x1="0" y1="6" x2="180" y2="6" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="17" x2="180" y2="17" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="28" x2="180" y2="28" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="39" x2="180" y2="39" stroke="#3d3c39" stroke-width="1" />
+              <path class="spark-path decode-line" d="M2 23 L16 19 L28 24 L42 18 L56 21 L70 16 L84 20 L98 17 L112 21 L126 16 L140 19 L154 17 L168 18 L178 16" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- Prefill Metric -->
+        <div id="prefillRow" class="metric-row">
+          <div class="metric-meta">
+            <span class="metric-label">Prefill</span>
+            <div class="metric-reading">
+              <span id="prefillVal" class="metric-value">37.2k</span>
+              <span class="metric-unit">tok/s</span>
+            </div>
+          </div>
+          <div class="sparkline-wrap" role="img" aria-label="Prefill speed sparkline climbing steeply to 37.2k tokens per second and plateauing">
+            <svg class="sparkline-svg" viewBox="0 0 180 44" preserveAspectRatio="none">
+              <line x1="0" y1="6" x2="180" y2="6" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="17" x2="180" y2="17" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="28" x2="180" y2="28" stroke="#3d3c39" stroke-width="1" />
+              <line x1="0" y1="39" x2="180" y2="39" stroke="#3d3c39" stroke-width="1" />
+              <path class="spark-path prefill-line" d="M2 37 L18 35 L32 28 L46 18 L60 12 L76 11 L94 11 L114 10 L136 11 L158 10 L178 10" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- Uptime & Session Cost -->
+        <div id="usageRow" class="usage-row">
+          <div class="usage-col">
+            <span class="metric-label">Uptime</span>
+            <span id="uptimeVal" class="metric-value">1h 12m</span>
+          </div>
+          <div class="usage-col">
+            <span class="metric-label">Session cost</span>
+            <div class="metric-reading">
+              <span id="costVal" class="metric-value">$1.32</span>
+              <span class="usage-sub">$1.10/h</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- omp default Switch -->
+        <div class="switch-row">
+          <span class="switch-label">omp default</span>
+          <button id="ompSwitch" class="switch-btn" type="button" role="switch" aria-checked="true" aria-label="Set as default model in omp">
+            <span class="switch-knob"></span>
+          </button>
+        </div>
+
+        <!-- Secondary Actions (SSH, Logs, Delete) -->
+        <div class="actions-row">
+          <div id="secondaryActions" class="actions-group" style="width: 100%; justify-content: space-between;">
+            <div class="actions-group">
+              <button id="sshBtn" class="sec-btn" type="button">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="4 17 10 11 4 5" />
+                  <line x1="12" y1="19" x2="20" y2="19" />
+                </svg>
+                SSH
+              </button>
+              <button id="logsBtn" class="sec-btn" type="button" aria-expanded="false">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="6" x2="20" y2="6" />
+                  <line x1="4" y1="12" x2="16" y2="12" />
+                  <line x1="4" y1="18" x2="12" y2="18" />
+                </svg>
+                Logs
+              </button>
+            </div>
+            <button id="deleteBtn" class="sec-btn danger" type="button">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+              </svg>
+              Delete
+            </button>
+          </div>
+
+          <div id="confirmBar" class="confirm-bar" role="alertdialog" aria-label="Confirm delete jadebox">
+            <span class="confirm-text">Delete jadebox?</span>
+            <div class="confirm-actions">
+              <button id="confirmCancel" class="confirm-cancel" type="button">Cancel</button>
+              <button id="confirmDelete" class="confirm-delete" type="button">Delete</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Logs Drawer -->
+        <div id="logsDrawer" class="logs-drawer" aria-live="polite">
+          <div>11:21:44 <span class="log-ok">ready</span> jade-server :8000 (1M ctx)</div>
+          <div>11:22:02 prefill 37.2k tok/s · 14,820 tok</div>
+          <div>11:22:05 decode 612 tok/s · 428 tok</div>
+        </div>
+
+        <!-- Branding Footer -->
+        <div class="panel-footer">
+          <span class="brand-link">
+            <img src="images/gen_UH1adPYE2bYEn-PljXsRyku1-in-0.png" alt="Instabox logo" />
+            Powered by Instabox
+          </span>
+          <span id="toastMsg" class="toast-msg" aria-live="polite">Copied</span>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const panel = document.getElementById("jadebarPanel");
+      const menubarToggle = document.getElementById("menubarToggle");
+      const menubarPip = document.getElementById("menubarPip");
+      const statusDot = document.getElementById("statusDot");
+      const boxStateText = document.getElementById("boxStateText");
+      const boxDetailText = document.getElementById("boxDetailText");
+      const primaryBtn = document.getElementById("primaryActionBtn");
+      const primaryIcon = document.getElementById("primaryActionIcon");
+      const primaryLabel = document.getElementById("primaryActionLabel");
+      const decodeRow = document.getElementById("decodeRow");
+      const prefillRow = document.getElementById("prefillRow");
+      const usageRow = document.getElementById("usageRow");
+      const ompSwitch = document.getElementById("ompSwitch");
+      const sshBtn = document.getElementById("sshBtn");
+      const logsBtn = document.getElementById("logsBtn");
+      const logsDrawer = document.getElementById("logsDrawer");
+      const deleteBtn = document.getElementById("deleteBtn");
+      const secondaryActions = document.getElementById("secondaryActions");
+      const confirmBar = document.getElementById("confirmBar");
+      const confirmCancel = document.getElementById("confirmCancel");
+      const confirmDelete = document.getElementById("confirmDelete");
+      const toastMsg = document.getElementById("toastMsg");
+
+      let boxState = "Ready"; // Ready | Stopped | No box | Starting | Loading model
+      let toastTimer = null;
+
+      // Open panel cleanly on load
+      requestAnimationFrame(() => {
+        panel.classList.add("open");
+      });
+
+      function showToast(text) {
+        toastMsg.textContent = text;
+        toastMsg.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastMsg.classList.remove("visible");
+        }, 1600);
+      }
+
+      // Toggle panel from macOS menu bar icon
+      menubarToggle.addEventListener("click", () => {
+        const isOpen = panel.classList.toggle("open");
+        menubarToggle.classList.toggle("active", isOpen);
+        menubarToggle.setAttribute("aria-expanded", String(isOpen));
+      });
+
+      // Copy buttons
+      document.querySelectorAll(".copy-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.getAttribute("data-copy");
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(val).catch(() => {});
+          }
+          btn.classList.add("copied");
+          showToast("Copied");
+          setTimeout(() => btn.classList.remove("copied"), 1200);
+        });
+      });
+
+      // omp default switch
+      ompSwitch.addEventListener("click", () => {
+        const next = ompSwitch.getAttribute("aria-checked") !== "true";
+        ompSwitch.setAttribute("aria-checked", String(next));
+        showToast(next ? "Default in omp" : "Removed from omp");
+      });
+
+      // SSH action
+      sshBtn.addEventListener("click", () => {
+        const cmd = "ssh jade@jade-5090.tail1234.ts.net";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cmd).catch(() => {});
+        }
+        showToast("SSH command copied");
+      });
+
+      // Logs toggle
+      logsBtn.addEventListener("click", () => {
+        const open = logsDrawer.classList.toggle("visible");
+        logsBtn.setAttribute("aria-expanded", String(open));
+      });
+
+      // Delete confirmation flow
+      deleteBtn.addEventListener("click", () => {
+        secondaryActions.style.display = "none";
+        confirmBar.classList.add("visible");
+      });
+
+      confirmCancel.addEventListener("click", () => {
+        confirmBar.classList.remove("visible");
+        secondaryActions.style.display = "flex";
+      });
+
+      confirmDelete.addEventListener("click", () => {
+        confirmBar.classList.remove("visible");
+        secondaryActions.style.display = "flex";
+        logsDrawer.classList.remove("visible");
+        setBoxState("No box");
+        showToast("Box deleted");
+      });
+
+      // Primary action (Stop / Start / Create)
+      primaryBtn.addEventListener("click", () => {
+        if (boxState === "Ready") {
+          setBoxState("Stopped");
+        } else if (boxState === "Stopped" || boxState === "No box") {
+          setBoxState("Starting");
+          setTimeout(() => {
+            if (boxState === "Starting") setBoxState("Loading model");
+          }, 700);
+          setTimeout(() => {
+            if (boxState === "Loading model") setBoxState("Ready");
+          }, 1500);
+        }
+      });
+
+      function setBoxState(nextState) {
+        boxState = nextState;
+        boxStateText.textContent = nextState;
+
+        statusDot.classList.remove("busy", "stopped");
+        primaryBtn.classList.remove("is-start");
+        primaryBtn.disabled = false;
+
+        if (nextState === "Ready") {
+          menubarPip.style.background = "var(--status-ready)";
+          boxDetailText.textContent = "instabox · RTX 5090 · 1M ctx";
+          primaryLabel.textContent = "Stop";
+          primaryIcon.innerHTML = '<rect x="2" y="2" width="8" height="8" rx="1.5" />';
+          decodeRow.classList.remove("dimmed");
+          prefillRow.classList.remove("dimmed");
+          usageRow.classList.remove("dimmed");
+        } else if (nextState === "Starting" || nextState === "Loading model") {
+          statusDot.classList.add("busy");
+          menubarPip.style.background = "var(--status-busy)";
+          primaryLabel.textContent = "Starting…";
+          primaryBtn.disabled = true;
+          decodeRow.classList.add("dimmed");
+          prefillRow.classList.add("dimmed");
+          usageRow.classList.add("dimmed");
+        } else if (nextState === "Stopped") {
+          statusDot.classList.add("stopped");
+          menubarPip.style.background = "var(--status-stopped)";
+          primaryBtn.classList.add("is-start");
+          primaryLabel.textContent = "Start";
+          primaryIcon.innerHTML = '<polygon points="3,1.5 10.5,6 3,10.5" />';
+          decodeRow.classList.add("dimmed");
+          prefillRow.classList.add("dimmed");
+          usageRow.classList.add("dimmed");
+        } else if (nextState === "No box") {
+          statusDot.classList.add("stopped");
+          menubarPip.style.background = "var(--status-stopped)";
+          boxDetailText.textContent = "instabox · RTX 5090 · $1.10/h";
+          primaryBtn.classList.add("is-start");
+          primaryLabel.textContent = "Create";
+          primaryIcon.innerHTML = '<path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />';
+          decodeRow.classList.add("dimmed");
+          prefillRow.classList.add("dimmed");
+          usageRow.classList.add("dimmed");
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

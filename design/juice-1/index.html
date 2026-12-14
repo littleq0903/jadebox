@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JadeBar — macOS Menu Bar App</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --desktop-bg: #ffffff;
+    --menubar-bg: #ffffff;
+    --menubar-ink: #1d1d1f;
+    --menubar-mark: #111111;
+    --menubar-border: rgba(0, 0, 0, 0.08);
+
+    --panel-glass: rgba(30, 31, 34, 0.86);
+    --panel-ink: #f5f5f7;
+    --status-ink: #b8b8bd;
+    --muted-ink: #96969c;
+    --credit-ink: #8e8e93;
+
+    --surface-card: #1e1f22;
+    --surface-pill: #18191c;
+    --surface-tile: #2b2d31;
+    --surface-copy: #2f3035;
+    --switch-off: #48494d;
+    --switch-on: #0a7cff;
+    --switch-knob: #ffffff;
+
+    --border-panel: rgba(255, 255, 255, 0.14);
+    --border-pill: rgba(255, 255, 255, 0.08);
+
+    --glyph-action: #c7c7cd;
+    --glyph-copy: #96969c;
+
+    --dot-ready: #34c759;
+    --dot-boot: #e3b341;
+    --dot-stopped: #ff453a;
+    --dot-none: #8e8e93;
+
+    --btn-stop-bg: #e5484d;
+    --btn-stop-ink: #fde8e8;
+    --btn-start-bg: #0a7cff;
+    --btn-start-ink: #ffffff;
+    --btn-delete-ink: #f2b8ba;
+
+    --focus-ring: rgba(10, 124, 255, 0.35);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, "JetBrains Mono", monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    min-height: 100vh;
+    background: var(--desktop-bg);
+    color: var(--menubar-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  /* macOS Menu Bar */
+  .menubar {
+    width: 100%;
+    height: 25px;
+    background: var(--menubar-bg);
+    border-bottom: 0.5px solid var(--menubar-border);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    line-height: 13px;
+    font-weight: 500;
+    letter-spacing: -0.1px;
+    color: var(--menubar-ink);
+    user-select: none;
+  }
+
+  .menubar-left {
+    display: flex;
+    align-items: center;
+  }
+
+  .menubar-brand {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+    transition: background 120ms ease;
+  }
+
+  .menubar-brand:hover {
+    background: rgba(0, 0, 0, 0.05);
+  }
+
+  .jade-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    background: var(--menubar-mark);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .menubar-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 8px;
+    color: var(--menubar-ink);
+  }
+
+  .menubar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .menubar-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: none;
+    border: none;
+    color: var(--menubar-ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 13px;
+    font-weight: 500;
+    letter-spacing: -0.1px;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+    transition: background 120ms ease;
+  }
+
+  .menubar-action:hover {
+    background: rgba(0, 0, 0, 0.06);
+  }
+
+  .menubar-action svg {
+    width: 13px;
+    height: 13px;
+    color: #55555a;
+  }
+
+  /* Status Dot */
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--dot-ready);
+    flex-shrink: 0;
+    transition: background-color 200ms ease;
+  }
+
+  .status-dot.is-ready { background: var(--dot-ready); }
+  .status-dot.is-boot { background: var(--dot-boot); }
+  .status-dot.is-stopped { background: var(--dot-stopped); }
+  .status-dot.is-none { background: var(--dot-none); }
+
+  /* Desktop Area */
+  .desktop {
+    position: relative;
+    width: 100%;
+    min-height: calc(100vh - 25px);
+    padding: 8px 4px 24px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
+  }
+
+  /* Dropdown Panel */
+  .panel {
+    width: 340px;
+    background: var(--panel-glass);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    border-radius: 12px;
+    border: 0.5px solid var(--border-panel);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.2);
+    color: var(--panel-ink);
+    padding: 0 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: relative;
+    animation: panelDrop 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  @keyframes panelDrop {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .panel-row {
+    animation: rowRise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .panel-row:nth-child(1) { animation-delay: 0ms; }
+  .panel-row:nth-child(2) { animation-delay: 30ms; }
+  .panel-row:nth-child(3) { animation-delay: 60ms; }
+  .panel-row:nth-child(4) { animation-delay: 90ms; }
+  .panel-row:nth-child(5) { animation-delay: 120ms; }
+
+  @keyframes rowRise {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .panel-header .status-dot {
+    animation: dotPop 160ms cubic-bezier(0.2, 0.9, 0.3, 1.2) 400ms both;
+  }
+
+  @keyframes dotPop {
+    from {
+      transform: scale(0);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+
+  /* 1. Panel Header */
+  .panel-header {
+    height: 43px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0;
+  }
+
+  .panel-title-group {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .panel-title {
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: -0.13px;
+    color: var(--panel-ink);
+  }
+
+  .panel-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 8px;
+    font-size: 11px;
+    line-height: 13px;
+    font-weight: 500;
+    color: var(--status-ink);
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+  }
+
+  .icon-btn {
+    width: 22px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: var(--glyph-action);
+    cursor: pointer;
+    position: relative;
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+
+  .icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -10px -11px;
+  }
+
+  .icon-btn:hover {
+    color: var(--panel-ink);
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .icon-btn:active {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .icon-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .icon-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* Overflow Menu (State Switcher for testing all 7 states) */
+  .overflow-menu {
+    position: absolute;
+    top: 28px;
+    right: 0;
+    width: 178px;
+    background: #232428;
+    border: 0.5px solid var(--border-panel);
+    border-radius: 8px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    padding: 4px;
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .overflow-menu.open {
+    display: flex;
+  }
+
+  .overflow-label {
+    font-size: 9.5px;
+    line-height: 12px;
+    font-weight: 500;
+    color: var(--muted-ink);
+    padding: 4px 8px 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .overflow-item {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 5px 8px;
+    color: var(--panel-ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 14px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .overflow-item:hover {
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  /* 2. Model & Endpoint Card */
+  .model-card {
+    background: var(--surface-card);
+    border: 0.5px solid var(--border-pill);
+    border-radius: 6px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .info-pill {
+    background: var(--surface-pill);
+    border: 0.5px solid var(--border-pill);
+    border-radius: 6px;
+    padding: 7px 8px 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  .model-name {
+    font-size: 11.5px;
+    line-height: 14px;
+    font-weight: 600;
+    letter-spacing: -0.06px;
+    color: var(--panel-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .endpoint-url {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--panel-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .copy-chip {
+    width: 18px;
+    height: 16px;
+    border-radius: 3px;
+    background: var(--surface-copy);
+    border: none;
+    color: var(--glyph-copy);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+
+  .copy-chip:hover {
+    color: var(--panel-ink);
+  }
+
+  .copy-chip:active {
+    background: var(--surface-pill);
+  }
+
+  .copy-chip:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .copy-chip svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  .copy-chip.is-copied {
+    color: var(--dot-ready);
+    background: rgba(52, 199, 89, 0.14);
+  }
+
+  .copy-chip.is-copied svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* 3. Telemetry Grid */
+  .telemetry-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .tile {
+    height: 67px;
+    background: var(--surface-tile);
+    border-radius: 6px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    transition: opacity 200ms ease;
+  }
+
+  .tile.is-dim {
+    opacity: 0.45;
+  }
+
+  .tile-label {
+    font-size: 9.5px;
+    line-height: 12px;
+    font-weight: 500;
+    color: var(--muted-ink);
+  }
+
+  .tile-value-row {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .tile-value {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: -0.24px;
+    color: var(--panel-ink);
+    white-space: nowrap;
+  }
+
+  .tile-sub {
+    font-size: 9.5px;
+    line-height: 12px;
+    font-weight: 400;
+    color: var(--muted-ink);
+    white-space: nowrap;
+  }
+
+  /* Optional Logs Drawer (toggled via Logs icon) */
+  .logs-drawer {
+    display: none;
+    background: var(--surface-pill);
+    border: 0.5px solid var(--border-pill);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    line-height: 14px;
+    color: var(--status-ink);
+    max-height: 86px;
+    overflow-y: auto;
+  }
+
+  .logs-drawer.open {
+    display: block;
+  }
+
+  .log-line {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .log-ok { color: var(--dot-ready); }
+  .log-dim { color: var(--muted-ink); }
+
+  /* 4. Switch Row */
+  .switch-row {
+    height: 48px;
+    padding: 0 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .switch-label {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--panel-ink);
+  }
+
+  .switch-btn {
+    width: 38px;
+    height: 22px;
+    border-radius: 14px;
+    background: var(--switch-off);
+    border: none;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    transition: background-color 180ms ease-in-out;
+    position: relative;
+  }
+
+  .switch-btn[aria-checked="true"] {
+    background: var(--switch-on);
+  }
+
+  .switch-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  .switch-knob {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--switch-knob);
+    border: 0.5px solid rgba(0, 0, 0, 0.15);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transform: translateX(0);
+    transition: transform 180ms ease-in-out;
+  }
+
+  .switch-btn[aria-checked="true"] .switch-knob {
+    transform: translateX(16px);
+  }
+
+  /* 5. Footer */
+  .panel-footer {
+    min-height: 39px;
+    padding-top: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .footer-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .btn-primary {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 5px;
+    border: none;
+    background: var(--btn-stop-bg);
+    color: var(--btn-stop-ink);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    line-height: 14px;
+    font-weight: 600;
+    letter-spacing: -0.06px;
+    cursor: pointer;
+    transition: transform 100ms ease, background-color 150ms ease, opacity 150ms ease;
+  }
+
+  .btn-primary.is-start {
+    background: var(--btn-start-bg);
+    color: var(--btn-start-ink);
+  }
+
+  .btn-primary:active {
+    transform: scale(0.97);
+  }
+
+  .btn-primary:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .btn-delete {
+    height: 30px;
+    padding: 0 4px;
+    background: transparent;
+    border: none;
+    color: var(--btn-delete-ink);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    line-height: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 150ms ease;
+  }
+
+  .btn-delete:hover {
+    color: var(--panel-ink);
+  }
+
+  .btn-delete:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Inline Delete Confirmation */
+  .confirm-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .confirm-bar.open {
+    display: flex;
+  }
+
+  .confirm-text {
+    font-size: 11.5px;
+    line-height: 14px;
+    font-weight: 500;
+    color: var(--panel-ink);
+  }
+
+  .confirm-buttons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .btn-cancel {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: none;
+    background: var(--surface-tile);
+    color: var(--panel-ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .btn-confirm-delete {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: none;
+    background: var(--btn-stop-bg);
+    color: var(--btn-stop-ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* Instabox Credit */
+  .credit {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    text-decoration: none;
+    user-select: none;
+  }
+
+  .credit-powered {
+    font-size: 9px;
+    line-height: 11px;
+    font-weight: 400;
+    color: var(--credit-ink);
+  }
+
+  .credit-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .instabox-logo {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    object-fit: cover;
+    display: block;
+  }
+
+  .credit-name {
+    font-size: 10px;
+    line-height: 12px;
+    font-weight: 500;
+    letter-spacing: -0.04px;
+    color: var(--credit-ink);
+  }
+
+  /* Responsive <= 420px */
+  @media (max-width: 420px) {
+    .menubar {
+      height: 32px;
+      padding: 0 10px;
+      font-size: 10px;
+    }
+
+    .menubar-action-label {
+      display: none;
+    }
+
+    .desktop {
+      padding: 8px 8px 24px;
+    }
+
+    .panel {
+      width: 100%;
+      padding: 0 8px 8px;
+    }
+
+    .endpoint-url {
+      font-size: 11px;
+      white-space: normal;
+      word-break: break-all;
+    }
+
+    .copy-chip {
+      width: 24px;
+      height: 22px;
+    }
+
+    .tile {
+      height: 72px;
+    }
+
+    .tile-value {
+      font-size: 17px;
+    }
+
+    .panel-footer {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .credit {
+      justify-content: flex-end;
+    }
+  }
+
+  /* Reduced Motion */
+  @media (prefers-reduced-motion: reduce) {
+    .panel,
+    .panel-row,
+    .panel-header .status-dot {
+      animation: none !important;
+    }
+
+    .switch-btn,
+    .switch-knob,
+    .icon-btn,
+    .copy-chip {
+      transition-duration: 120ms;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Plain macOS Menu Bar -->
+  <header class="menubar" role="banner">
+    <div class="menubar-left">
+      <div class="menubar-brand" id="menubar-toggle" title="Toggle JadeBar panel">
+        <span class="jade-mark" aria-hidden="true">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="#ffffff" stroke="none">
+            <path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2Z"/>
+          </svg>
+        </span>
+        <span>JadeBar</span>
+      </div>
+      <div class="menubar-status" aria-live="polite">
+        <span class="status-dot is-ready" id="menubar-dot"></span>
+        <span id="menubar-status-text">Ready</span>
+      </div>
+    </div>
+
+    <div class="menubar-right">
+      <button type="button" class="menubar-action" data-action="ssh" title="Copy SSH command">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="4 17 10 11 4 5"></polyline>
+          <line x1="12" y1="19" x2="20" y2="19"></line>
+        </svg>
+        <span class="menubar-action-label">SSH</span>
+      </button>
+      <button type="button" class="menubar-action" data-action="logs" title="Toggle logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="8" y1="13" x2="16" y2="13"></line>
+          <line x1="8" y1="17" x2="13" y2="17"></line>
+        </svg>
+        <span class="menubar-action-label">Logs</span>
+      </button>
+      <button type="button" class="menubar-action" data-action="more" title="More options">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.25" fill="currentColor"></circle>
+          <circle cx="12" cy="12" r="1.25" fill="currentColor"></circle>
+          <circle cx="19" cy="12" r="1.25" fill="currentColor"></circle>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Plain Desktop with JadeBar Dropdown Panel -->
+  <main class="desktop">
+    <section class="panel" id="jade-panel" aria-label="JadeBar control panel">
+
+      <!-- 1. Header -->
+      <div class="panel-row panel-header">
+        <div class="panel-title-group">
+          <h1 class="panel-title">JadeBar</h1>
+          <div class="panel-status" aria-live="polite">
+            <span class="status-dot is-ready" id="panel-dot"></span>
+            <span id="panel-status-text">Ready</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="icon-btn" data-action="ssh" aria-label="Copy SSH command" title="SSH">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" data-action="logs" aria-label="Toggle server logs" title="Logs">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="8" y1="13" x2="16" y2="13"></line>
+              <line x1="8" y1="17" x2="13" y2="17"></line>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" data-action="more" aria-label="More states" title="States">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.25" fill="currentColor"></circle>
+              <circle cx="12" cy="12" r="1.25" fill="currentColor"></circle>
+              <circle cx="19" cy="12" r="1.25" fill="currentColor"></circle>
+            </svg>
+          </button>
+
+          <div class="overflow-menu" id="overflow-menu" role="menu">
+            <div class="overflow-label">Box State</div>
+            <button type="button" class="overflow-item" data-state="Ready"><span class="status-dot is-ready"></span>Ready</button>
+            <button type="button" class="overflow-item" data-state="Waiting for a free GPU"><span class="status-dot is-boot"></span>Waiting for a free GPU</button>
+            <button type="button" class="overflow-item" data-state="Starting"><span class="status-dot is-boot"></span>Starting</button>
+            <button type="button" class="overflow-item" data-state="Setting up"><span class="status-dot is-boot"></span>Setting up</button>
+            <button type="button" class="overflow-item" data-state="Loading model"><span class="status-dot is-boot"></span>Loading model</button>
+            <button type="button" class="overflow-item" data-state="Stopped"><span class="status-dot is-stopped"></span>Stopped</button>
+            <button type="button" class="overflow-item" data-state="No box"><span class="status-dot is-none"></span>No box</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Model & Endpoint Card -->
+      <div class="panel-row model-card">
+        <div class="info-pill">
+          <span class="model-name" id="model-value">Qwen4-35B-A3B</span>
+          <button type="button" class="copy-chip" data-copy="Qwen4-35B-A3B" aria-label="Copy model name" title="Copy model">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="info-pill">
+          <span class="endpoint-url" id="endpoint-value">https://jade-5090.tail1234.ts.net/v1</span>
+          <button type="button" class="copy-chip" data-copy="https://jade-5090.tail1234.ts.net/v1" aria-label="Copy endpoint URL" title="Copy endpoint">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. Telemetry Grid (2x2) -->
+      <div class="panel-row telemetry-grid" id="telemetry-grid">
+        <div class="tile">
+          <span class="tile-label">Decode</span>
+          <div class="tile-value-row">
+            <span class="tile-value" id="val-decode">612 tok/s</span>
+          </div>
+        </div>
+
+        <div class="tile">
+          <span class="tile-label">Prefill</span>
+          <div class="tile-value-row">
+            <span class="tile-value" id="val-prefill">37.2k tok/s</span>
+          </div>
+        </div>
+
+        <div class="tile">
+          <span class="tile-label">Uptime</span>
+          <div class="tile-value-row">
+            <span class="tile-value" id="val-uptime">1h 12m</span>
+          </div>
+        </div>
+
+        <div class="tile">
+          <span class="tile-label">Cost</span>
+          <div class="tile-value-row">
+            <span class="tile-value" id="val-cost">$1.32</span>
+            <span class="tile-sub" id="val-rate">$1.10/h</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Optional Logs Drawer -->
+      <div class="logs-drawer" id="logs-drawer" aria-label="Server logs">
+        <div class="log-line"><span class="log-dim">14:02:11</span> <span class="log-ok">ready</span> jadebox rtx5090 · 1M ctx</div>
+        <div class="log-line"><span class="log-dim">14:02:14</span> tailscale up · jade-5090.tail1234.ts.net</div>
+        <div class="log-line"><span class="log-dim">15:14:08</span> POST /v1/chat/completions 200 · 612 tok/s</div>
+      </div>
+
+      <!-- 4. Switch Row -->
+      <div class="panel-row switch-row" id="omp-row">
+        <span class="switch-label">omp default</span>
+        <button type="button" class="switch-btn" id="omp-switch" role="switch" aria-checked="true" aria-label="Set as default model in omp coding agent">
+          <span class="switch-knob"></span>
+        </button>
+      </div>
+
+      <!-- 5. Footer -->
+      <div class="panel-row panel-footer">
+        <div class="footer-actions" id="footer-actions">
+          <button type="button" class="btn-primary" id="primary-btn">Stop</button>
+          <button type="button" class="btn-delete" id="delete-btn">Delete box...</button>
+        </div>
+
+        <div class="confirm-bar" id="confirm-bar">
+          <span class="confirm-text">Delete jadebox?</span>
+          <div class="confirm-buttons">
+            <button type="button" class="btn-cancel" id="cancel-delete">Cancel</button>
+            <button type="button" class="btn-confirm-delete" id="confirm-delete">Delete</button>
+          </div>
+        </div>
+
+        <div class="credit" id="footer-credit">
+          <span class="credit-powered">Powered by</span>
+          <span class="credit-brand">
+            <img src="images/gen_zSCE5QKzxDEu_paj0Jv9oirU-in-0.png" alt="Instabox logo" class="instabox-logo" data-img="2">
+            <span class="credit-name">Instabox</span>
+          </span>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+<script>
+  (function () {
+    const panelDot = document.getElementById('panel-dot');
+    const panelStatusText = document.getElementById('panel-status-text');
+    const menubarDot = document.getElementById('menubar-dot');
+    const menubarStatusText = document.getElementById('menubar-status-text');
+    const primaryBtn = document.getElementById('primary-btn');
+    const deleteBtn = document.getElementById('delete-btn');
+    const footerActions = document.getElementById('footer-actions');
+    const footerCredit = document.getElementById('footer-credit');
+    const confirmBar = document.getElementById('confirm-bar');
+    const cancelDelete = document.getElementById('cancel-delete');
+    const confirmDelete = document.getElementById('confirm-delete');
+    const ompRow = document.getElementById('omp-row');
+    const ompSwitch = document.getElementById('omp-switch');
+    const overflowMenu = document.getElementById('overflow-menu');
+    const logsDrawer = document.getElementById('logs-drawer');
+    const tiles = document.querySelectorAll('.tile');
+    const valDecode = document.getElementById('val-decode');
+    const valPrefill = document.getElementById('val-prefill');
+    const valUptime = document.getElementById('val-uptime');
+    const valCost = document.getElementById('val-cost');
+
+    let currentState = 'Ready';
+    let bootTimer = null;
+
+    const copyIconSVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+    const checkIconSVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+    function setState(state) {
+      if (bootTimer) {
+        clearTimeout(bootTimer);
+        bootTimer = null;
+      }
+      currentState = state;
+      panelStatusText.textContent = state;
+      menubarStatusText.textContent = state;
+
+      let dotClass = 'is-boot';
+      if (state === 'Ready') dotClass = 'is-ready';
+      else if (state === 'Stopped') dotClass = 'is-stopped';
+      else if (state === 'No box') dotClass = 'is-none';
+
+      panelDot.className = 'status-dot ' + dotClass;
+      menubarDot.className = 'status-dot ' + dotClass;
+
+      const isLive = state === 'Ready';
+      tiles.forEach(function (t) {
+        t.classList.toggle('is-dim', !isLive);
+      });
+
+      if (isLive) {
+        valDecode.textContent = '612 tok/s';
+        valPrefill.textContent = '37.2k tok/s';
+        valUptime.textContent = '1h 12m';
+        valCost.textContent = '$1.32';
+      } else {
+        valDecode.textContent = '—';
+        valPrefill.textContent = '—';
+        valUptime.textContent = state === 'Stopped' ? '0m' : '—';
+        valCost.textContent = state === 'No box' ? '$0.00' : '$1.32';
+      }
+
+      if (state === 'Stopped') {
+        primaryBtn.textContent = 'Start';
+        primaryBtn.classList.add('is-start');
+        deleteBtn.style.display = '';
+      } else if (state === 'No box') {
+        primaryBtn.textContent = 'Create';
+        primaryBtn.classList.add('is-start');
+        deleteBtn.style.display = 'none';
+      } else {
+        primaryBtn.textContent = 'Stop';
+        primaryBtn.classList.remove('is-start');
+        deleteBtn.style.display = '';
+      }
+    }
+
+    function runBootSequence() {
+      const steps = ['Waiting for a free GPU', 'Starting', 'Setting up', 'Loading model', 'Ready'];
+      let i = 0;
+      function next() {
+        setState(steps[i]);
+        i += 1;
+        if (i < steps.length) {
+          bootTimer = setTimeout(next, 650);
+        }
+      }
+      next();
+    }
+
+    // Copy buttons
+    document.querySelectorAll('.copy-chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const text = btn.getAttribute('data-copy');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(function () {});
+        }
+        btn.classList.add('is-copied');
+        btn.innerHTML = checkIconSVG;
+        setTimeout(function () {
+          btn.classList.remove('is-copied');
+          btn.innerHTML = copyIconSVG;
+        }, 1200);
+      });
+    });
+
+    // omp default switch
+    ompRow.addEventListener('click', function () {
+      const checked = ompSwitch.getAttribute('aria-checked') === 'true';
+      ompSwitch.setAttribute('aria-checked', String(!checked));
+    });
+
+    // Primary button (Stop / Start / Create)
+    primaryBtn.addEventListener('click', function () {
+      if (currentState === 'Stopped' || currentState === 'No box') {
+        runBootSequence();
+      } else {
+        setState('Stopped');
+      }
+    });
+
+    // Delete confirmation
+    deleteBtn.addEventListener('click', function () {
+      footerActions.style.display = 'none';
+      footerCredit.style.display = 'none';
+      confirmBar.classList.add('open');
+    });
+
+    cancelDelete.addEventListener('click', function () {
+      confirmBar.classList.remove('open');
+      footerActions.style.display = '';
+      footerCredit.style.display = '';
+    });
+
+    confirmDelete.addEventListener('click', function () {
+      confirmBar.classList.remove('open');
+      footerActions.style.display = '';
+      footerCredit.style.display = '';
+      setState('No box');
+    });
+
+    // Header & Menubar secondary actions
+    document.querySelectorAll('[data-action="ssh"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText('ssh root@jade-5090.tail1234.ts.net').catch(function () {});
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-action="logs"]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        logsDrawer.classList.toggle('open');
+      });
+    });
+
+    document.querySelectorAll('[data-action="more"]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        overflowMenu.classList.toggle('open');
+      });
+    });
+
+    document.querySelectorAll('.overflow-item').forEach(function (item) {
+      item.addEventListener('click', function () {
+        setState(item.getAttribute('data-state'));
+        overflowMenu.classList.remove('open');
+      });
+    });
+
+    document.addEventListener('click', function (e) {
+      if (!overflowMenu.contains(e.target)) {
+        overflowMenu.classList.remove('open');
+      }
+    });
+  })();
+</script>
+</body>
+</html>

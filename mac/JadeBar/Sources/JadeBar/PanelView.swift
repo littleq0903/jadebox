@@ -7,136 +7,171 @@ struct PanelView: View {
     private var phase: Phase { model.phase }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 0) {
             header
             if model.needsKey { keyRow }
-            if let ep = s?.endpoint, phase.isUp { endpoint(ep) }
+            field("Endpoint", s?.endpoint, key: "ep")
+            field("Model", s?.model ?? "Qwen4-35B-A3B", key: "model")
+            metric("Last decode", s?.lastDecodeTps, model.decodeHistory, Theme.decodeLine, delay: 0.18)
+            metric("Prefill", s?.lastPrefillTps, model.prefillHistory, Theme.prefillLine, delay: 0.33)
+            usage
             if s?.omp != nil, s?.omp != "absent" { ompRow }
-            if phase == .ready { stats }
-            if let line = model.busyLine ?? (phase.isTransitional ? s?.setupLine : nil) { progress(line) }
-            if let err = model.lastError { errorView(err) }
-            Divider()
+            if let err = model.lastError { errorRow(err) }
             actions
+            if model.logsOpen { logsDrawer }
+            footer
         }
-        .padding(16)
         .frame(width: 340)
+        .background(Theme.panel)
+        .environment(\.colorScheme, .dark)
+        .animation(.easeOut(duration: 0.2), value: phase)
     }
 
     // MARK: header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color(phase.color).opacity(0.18))
-                Image(systemName: "cpu.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Color(phase.color))
-                    .symbolEffect(.pulse, isActive: phase.isTransitional || model.busy != nil)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                    StatusDot(phase: phase)
+                    Text(s?.box ?? "jade-5090")
+                        .font(.system(size: 15, weight: .semibold)).tracking(-0.22)
+                        .foregroundStyle(Theme.title)
+                    Text(model.busy ?? phase.title)
+                        .font(.system(size: 12)).foregroundStyle(Theme.name)
+                }
+                .frame(height: 20)
+                Text(detail)
+                    .font(.system(size: 11)).tracking(0.11)
+                    .foregroundStyle(Theme.detail)
+                    .lineLimit(1).truncationMode(.head)
+                    .padding(.leading, 14)
             }
-            .frame(width: 38, height: 38)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(s?.box ?? "jade").font(.headline)
-                Text(gpuLine).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(model.busy ?? phase.title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Capsule().fill(Color(phase.color).opacity(0.18)))
-                .foregroundStyle(Color(phase.color))
+            Spacer(minLength: 0)
+            primaryButton
         }
+        .padding(.horizontal, 14).padding(.top, 15).padding(.bottom, 13)
+        .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
     }
 
-    private var gpuLine: String {
+    private var detail: String {
+        if let line = model.busyLine ?? (phase.isTransitional && phase != .queued ? s?.setupLine : nil) {
+            return line
+        }
         let gpu = (s?.gpu ?? "rtx5090").replacingOccurrences(of: "rtx", with: "RTX ")
-        guard let ctx = s?.contextTokens else { return gpu }
-        let c = ctx >= 1_000_000 ? "\(ctx / 1_048_576)M" : "\(ctx / 1024)K"
-        return "\(gpu) · \(s?.model ?? "") · \(c)"
-    }
-
-    // MARK: endpoint
-
-    private func endpoint(_ ep: String) -> some View {
-        VStack(spacing: 6) {
-            copyRow(ep, icon: "link", key: "ep")
-            copyRow(s?.model ?? "", icon: "shippingbox", key: "model")
+        let tail: String
+        switch phase {
+        case .absent: tail = String(format: "$%.2f/h", s?.hourlyUSD ?? 1.10)
+        case .queued: tail = s?.queuePosition.map { "#\($0) in line" } ?? "in line"
+        default: tail = ctx
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+        return "instabox · \(gpu) · \(tail)"
     }
 
-    private func copyRow(_ text: String, icon: String, key: String) -> some View {
+    private var ctx: String {
+        guard let c = s?.contextTokens else { return "1M ctx" }
+        return c >= 1_000_000 ? "\(c / 1_048_576)M ctx" : "\(c / 1024)K ctx"
+    }
+
+    @ViewBuilder private var primaryButton: some View {
+        let busy = model.busy != nil || [.queued, .starting, .stopping].contains(phase)
+        if phase == .absent && model.busy == nil {
+            PrimaryButton(title: "Create", icon: .plus, start: true) { model.create() }
+        } else if s?.state == "stopped" && !busy {
+            PrimaryButton(title: "Start", icon: .play, start: true) { model.start() }
+        } else if busy {
+            PrimaryButton(title: phase == .stopping || model.busy == "Stopping" ? "Stopping…" : "Starting…",
+                          icon: .stop, start: false) {}
+                .disabled(true)
+        } else {
+            PrimaryButton(title: "Stop", icon: .stop, start: false) { model.stop() }
+        }
+    }
+
+    // MARK: fields
+
+    private func field(_ label: String, _ value: String?, key: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16)
-            Text(text).font(.system(.callout, design: .monospaced))
-                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            Spacer(minLength: 4)
-            Button {
-                model.copy(text)
-                flash(key)
-            } label: {
-                Image(systemName: model.copied == key ? "checkmark" : "doc.on.doc")
+            Theme.label(label).frame(width: 74, alignment: .leading)
+            Text(value ?? "–")
+                .font(.system(size: 12.5))
+                .foregroundStyle(value == nil ? Theme.fieldLabel : Theme.fieldValue)
+                .lineLimit(1).truncationMode(.tail)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            GlyphButton(icon: model.copied == key ? "checkmark" : "square.on.square",
+                        tint: model.copied == key ? Theme.ready : Theme.copyGlyph) {
+                if let value { model.copy(value); model.flash(key) }
             }
-            .buttonStyle(.borderless)
+            .disabled(value == nil)
             .help("Copy")
         }
+        .ruled()
     }
-
-    // MARK: auth key / omp
 
     private var keyRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "key.fill").foregroundStyle(.secondary).frame(width: 16)
-            SecureField("Auth key or OAuth client secret", text: $model.keyDraft)
-                .textFieldStyle(.roundedBorder)
+            Theme.label("Key").frame(width: 74, alignment: .leading)
+            SecureField("tskey-…", text: $model.keyDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.fieldValue)
                 .onSubmit { model.saveKey() }
-            Button("Save") { model.saveKey() }
+            GlyphButton(icon: "checkmark") { model.saveKey() }
                 .disabled(!model.keyDraft.hasPrefix("tskey-"))
-            if model.editingKey {
-                Button { model.editingKey = false; model.keyDraft = "" } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
-            }
+            GlyphButton(icon: "xmark") { model.editingKey = false; model.keyDraft = "" }
         }
+        .ruled()
     }
 
-    private var ompRow: some View {
-        Toggle(isOn: Binding(get: { model.ompOn }, set: { model.setOmp($0) })) {
-            Label("omp default", systemImage: "terminal")
+    // MARK: metrics
+
+    private func metric(_ label: String, _ v: Double?, _ history: [Double], _ color: Color, delay: Double) -> some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Theme.label(label, color: Theme.metricLabel)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(rate(v)).font(.system(size: 16, weight: .medium).monospacedDigit()).tracking(-0.32)
+                        .foregroundStyle(Theme.metricValue)
+                    Text("tok/s").font(.system(size: 10.5)).foregroundStyle(Theme.metricUnit)
+                }
+            }
+            .frame(width: 312 * 0.42, alignment: .leading)
+            Sparkline(values: history, color: color, delay: delay)
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .help(s?.endpoint == nil ? "Switches omp to jade once the endpoint is up" : "omp's default model")
+        .ruled(v: 12)
+        .opacity(phase == .ready ? 1 : 0.35)
     }
 
-    // MARK: stats
-
-    private var stats: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-            GridRow {
-                stat("bolt.fill", rate(s?.lastDecodeTps), help: "Last decode speed")
-                stat("text.viewfinder", rate(s?.lastPrefillTps), help: "Last prefill speed")
+    private var usage: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Theme.label("Uptime", color: Theme.metricLabel)
+                value(duration(s?.uptimeSeconds))
             }
-            GridRow {
-                stat("clock", duration(s?.uptimeSeconds), help: "Uptime")
-                stat("dollarsign.circle", cost, help: "This session, at $\(s?.hourlyUSD ?? 0)/h")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Theme.label("Session cost", color: Theme.metricLabel)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    value(s?.sessionCostUSD.map { String(format: "$%.2f", $0) } ?? "–")
+                    Text(String(format: "$%.2f/h", s?.hourlyUSD ?? 1.10))
+                        .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(Theme.metricUnit)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ruled(v: 12)
+        .opacity(phase.isUp ? 1 : 0.35)
     }
 
-    private func stat(_ icon: String, _ value: String, help: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16)
-            Text(value).font(.system(.callout, design: .rounded).monospacedDigit())
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .help(help)
+    private func value(_ t: String) -> some View {
+        Text(t).font(.system(size: 16, weight: .medium).monospacedDigit()).tracking(-0.32)
+            .foregroundStyle(Theme.metricValue)
     }
 
     private func rate(_ v: Double?) -> String {
-        guard let v, v > 0 else { return "– tok/s" }
-        return v >= 10_000 ? String(format: "%.1fk tok/s", v / 1000) : "\(Int(v)) tok/s"
+        guard let v, v > 0 else { return "–" }
+        return v >= 10_000 ? String(format: "%.1fk", v / 1000) : "\(Int(v))"
     }
 
     private func duration(_ secs: Int?) -> String {
@@ -145,97 +180,188 @@ struct PanelView: View {
         return h > 0 ? "\(h)h \(m)m" : "\(m)m"
     }
 
-    private var cost: String { s?.sessionCostUSD.map { String(format: "$%.2f", $0) } ?? "–" }
+    // MARK: omp / errors
 
-    // MARK: progress / errors
-
-    private func progress(_ line: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text(line).font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+    private var ompRow: some View {
+        HStack {
+            Text("omp default").font(.system(size: 12)).foregroundStyle(Theme.name)
+            Spacer()
+            MiniSwitch(isOn: model.ompOn) { model.setOmp(!model.ompOn) }
         }
+        .ruled()
     }
 
-    private func errorView(_ err: String) -> some View {
+    private func errorRow(_ err: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-            Text(err).font(.caption).lineLimit(3).textSelection(.enabled)
-            Spacer()
-            Button { model.lastError = nil } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+            Text(err).font(.system(size: 11.5)).foregroundStyle(Theme.stopText)
+                .lineLimit(3).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            GlyphButton(icon: "xmark") { model.lastError = nil }
         }
+        .ruled()
     }
 
     // MARK: actions
 
     @ViewBuilder private var actions: some View {
-        if model.confirmDelete {
-            HStack {
-                Text("Delete \(s?.box ?? "box") and its weights?").font(.callout)
-                Spacer()
-                Button("Cancel") { model.confirmDelete = false }
-                Button("Delete", role: .destructive) {
-                    model.confirmDelete = false
-                    model.delete()
-                }
-                .buttonStyle(.borderedProminent).tint(.red)
-            }
-        } else {
-            HStack(spacing: 10) {
-                primaryButton
-                Spacer()
-                iconButton("terminal", "SSH") { model.openInTerminal("ssh") }
-                    .disabled(!phase.isUp)
-                iconButton("text.alignleft", "Logs") { model.openInTerminal("logs") }
-                    .disabled(!phase.isUp)
-                iconButton("curlybraces", "Copy pi provider config") {
-                    model.copyPiConfig()
-                    flash("pi")
-                }
-                .disabled(s?.endpoint == nil)
-                iconButton("trash", "Delete box") { model.confirmDelete = true }
-                    .disabled(phase == .absent || model.busy != nil)
-                Menu {
-                    Toggle("Sounds", isOn: $model.soundsOn)
-                    Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
-                                                            set: { _ in model.toggleLaunchAtLogin() }))
-                    Button("Tailscale Key…") { model.editingKey = true }
-                    if let k = s?.tsKey, k != "none" {
-                        Button("Forget Tailscale Key") { model.forgetKey() }
+        Group {
+            if model.confirmDelete {
+                HStack(spacing: 8) {
+                    Text("Delete \(s?.box ?? "box")?").font(.system(size: 11.5)).foregroundStyle(Theme.stopText)
+                    Spacer()
+                    ConfirmButton(title: "Cancel", fill: .white.opacity(0.08), text: Theme.name) {
+                        model.confirmDelete = false
                     }
-                    Divider()
-                    Button("Refresh") { Task { await model.refresh() } }
-                    Divider()
-                    Button("Quit JadeBar") { NSApp.terminate(nil) }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    ConfirmButton(title: "Delete", fill: Theme.danger, text: Color(hex: 0x160A09)) {
+                        model.confirmDelete = false
+                        model.delete()
+                    }
+                }
+                .padding(.horizontal, 4).padding(.vertical, 2)
+            } else {
+                HStack(spacing: 2) {
+                    SecButton(icon: "prompt", title: "SSH") { model.openInTerminal("ssh") }
+                        .disabled(!phase.isUp)
+                    SecButton(icon: "text.alignleft", title: "Logs") { model.toggleLogs() }
+                        .disabled(phase == .absent)
+                    Spacer()
+                    SecButton(icon: "trash", title: "Delete", danger: true) { model.confirmDelete = true }
+                        .disabled(phase == .absent || model.busy != nil)
+                    moreMenu
+                }
             }
         }
+        .ruled(h: 10, v: 8)
     }
 
-    @ViewBuilder private var primaryButton: some View {
-        let disabled = model.busy != nil || phase == .starting || phase == .stopping
-        switch phase {
-        case .absent:
-            Button { model.create() } label: { Label("Create", systemImage: "plus") }
-                .buttonStyle(.borderedProminent).disabled(disabled)
-        case _ where s?.state == "stopped":
-            Button { model.start() } label: { Label("Start", systemImage: "play.fill") }
-                .buttonStyle(.borderedProminent).tint(.green).disabled(disabled)
-        default:
-            Button { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }
-                .buttonStyle(.bordered).disabled(disabled || s?.state != "running")
+    private var moreMenu: some View {
+        Menu {
+            Button("Copy pi Config") { model.copyPiConfig(); model.flash("pi") }
+                .disabled(s?.endpoint == nil)
+            Button("Follow Logs in Terminal") { model.openInTerminal("logs") }
+                .disabled(phase == .absent)
+            Divider()
+            Button("Tailscale Key…") { model.editingKey = true }
+            if let k = s?.tsKey, k != "none" {
+                Button("Forget Tailscale Key") { model.forgetKey() }
+            }
+            Toggle("Sounds", isOn: $model.soundsOn)
+            Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
+                                                    set: { _ in model.toggleLaunchAtLogin() }))
+            Divider()
+            Button("Refresh") { Task { await model.refresh() } }
+            Button("Quit JadeBar") { NSApp.terminate(nil) }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.detail)
         }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: 26, height: 26)
     }
 
-    private func iconButton(_ icon: String, _ help: String, action: @escaping () -> Void) -> some View {
+    private var logsDrawer: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(model.logLines.enumerated()), id: \.offset) { i, line in
+                        Text(line)
+                            .foregroundStyle(line.range(of: #"\bready\b|\bok\b|✓"#, options: [.regularExpression, .caseInsensitive]) != nil
+                                             ? Theme.ready : Theme.detail)
+                            .id(i)
+                    }
+                    if model.logLines.isEmpty { Text("…").foregroundStyle(Theme.detail) }
+                }
+                .font(.system(size: 10.5, design: .monospaced))
+                .lineSpacing(10.5 * 0.55)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 96)
+            .onChange(of: model.logLines.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.logBg)
+        .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+    }
+
+    // MARK: footer
+
+    private var footer: some View {
+        HStack(spacing: 7) {
+            if let logo = Theme.logo {
+                Image(nsImage: logo).resizable().interpolation(.high)
+                    .frame(width: 15, height: 15)
+                    .clipShape(RoundedRectangle(cornerRadius: 3.5))
+            }
+            Text("Powered by Instabox").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            Spacer()
+            if model.copied != nil {
+                Text("Copied").font(.system(size: 10.5)).foregroundStyle(Theme.ready).transition(.opacity)
+            }
+            SecButton(icon: "arrow.up.right", title: "Dashboard") { model.openDashboard() }
+                .padding(.trailing, -8)
+        }
+        .padding(.horizontal, 14).padding(.top, 7).padding(.bottom, 8)
+        .animation(.easeOut(duration: 0.16), value: model.copied)
+    }
+}
+
+/// Stop / Start / Create pill.
+struct PrimaryButton: View {
+    enum Glyph { case stop, play, plus }
+    var title: String
+    var icon: Glyph
+    var start: Bool
+    var action: () -> Void
+    @StateObject private var hover = Flag()
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let tint = start ? Theme.ready : Theme.danger
         Button(action: action) {
-            Image(systemName: model.copied == "pi" && icon == "curlybraces" ? "checkmark" : icon)
+            HStack(spacing: 6) {
+                glyph.frame(width: 10, height: 10)
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 12).frame(height: 28)
+            .foregroundStyle(start ? Theme.startText : Theme.stopText)
+            .background(Capsule().fill(tint.opacity(hover.on && enabled ? 0.28 : 0.18)))
+            .overlay(Capsule().strokeBorder(tint.opacity(0.42), lineWidth: 1))
+            .contentShape(Capsule())
         }
-        .buttonStyle(.borderless)
-        .help(help)
+        .buttonStyle(PressStyle())
+        .opacity(enabled ? 1 : 0.5)
+        .onHover { hover.on = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover.on)
     }
 
-    private func flash(_ key: String) { model.flash(key) }
+    @ViewBuilder private var glyph: some View {
+        switch icon {
+        case .stop: RoundedRectangle(cornerRadius: 1.5).fill(.foreground).padding(2)
+        case .play: Image(systemName: "play.fill").font(.system(size: 8))
+        case .plus: Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+        }
+    }
+}
+
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.offset(y: configuration.isPressed ? 1 : 0)
+    }
+}
+
+struct ConfirmButton: View {
+    var title: String
+    var fill: Color
+    var text: Color
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 9).frame(height: 24)
+                .foregroundStyle(text)
+                .background(RoundedRectangle(cornerRadius: 5).fill(fill))
+        }
+        .buttonStyle(.plain)
+    }
 }

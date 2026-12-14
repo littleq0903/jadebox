@@ -24,17 +24,19 @@ struct BoxStatus: Decodable, Equatable {
     var oomKills: Int?
     var tsKey: String?        // "none" (browser login), "authkey", "oauth"
     var omp: String?          // "absent", "on", "off"
+    var queuePosition: Int?   // place in line for a free GPU
 }
 
 enum Phase: String {
-    case absent, stopped, starting, setup, loading, ready, stopping, error, unknown
+    case absent, queued, stopped, starting, setup, loading, ready, stopping, error, unknown
 
-    var isTransitional: Bool { [.starting, .setup, .loading, .stopping].contains(self) }
+    var isTransitional: Bool { [.queued, .starting, .setup, .loading, .stopping].contains(self) }
     var isUp: Bool { [.setup, .loading, .ready].contains(self) }
 
     var title: String {
         switch self {
         case .absent: "No box"
+        case .queued: "Waiting for GPU"
         case .stopped: "Stopped"
         case .starting: "Starting"
         case .setup: "Setting up"
@@ -48,10 +50,10 @@ enum Phase: String {
 
     var color: NSColor {
         switch self {
-        case .ready: .systemGreen
-        case .starting, .setup, .loading, .stopping: .systemOrange
-        case .error: .systemRed
-        case .stopped, .absent, .unknown: .systemGray
+        case .ready: NSColor(Theme.ready)
+        case .queued, .starting, .setup, .loading, .stopping: NSColor(Theme.busy)
+        case .error: NSColor(Theme.danger)
+        case .stopped, .absent, .unknown: NSColor(Theme.stopped)
         }
     }
 }
@@ -95,6 +97,35 @@ final class BoxModel: ObservableObject {
         if !on, status?.omp == "on" { runQuiet(["omp", "off"]) }
     }
     @Published var copied: String?       // key of the row whose copy button shows a checkmark
+    @Published var decodeHistory: [Double] = []
+    @Published var prefillHistory: [Double] = []
+    private var lastTokens: Double?
+    @Published var logsOpen = false
+    @Published var logLines: [String] = []
+
+    func toggleLogs() {
+        logsOpen.toggle()
+        if logsOpen { loadLogs() }
+    }
+
+    private func loadLogs() {
+        Task {
+            guard let out = try? await Self.run(jadebox, ["logs", "--tail", "40"]) else { return }
+            logLines = out.stdout
+                .replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+                .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        }
+    }
+
+    /// One sample per finished request (completion counter moved), so the sparkline shows request-to-request speed.
+    private func record(_ s: BoxStatus) {
+        guard phase == .ready, let d = s.lastDecodeTps, d > 0 else { return }
+        if decodeHistory.isEmpty || s.completionTokens != lastTokens {
+            decodeHistory = Array((decodeHistory + [d]).suffix(24))
+            if let p = s.lastPrefillTps, p > 0 { prefillHistory = Array((prefillHistory + [p]).suffix(24)) }
+        }
+        lastTokens = s.completionTokens
+    }
 
     func flash(_ key: String) {
         copied = key
@@ -130,6 +161,14 @@ final class BoxModel: ObservableObject {
         startPolling()
     }
 
+    /// Static model for `JadeBar --snapshot` (design QA renders without a box).
+    init(preview: BoxStatus, decode: [Double] = [], prefill: [Double] = []) {
+        jadebox = "jadebox"
+        status = preview
+        decodeHistory = decode
+        prefillHistory = prefill
+    }
+
     func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
@@ -146,6 +185,8 @@ final class BoxModel: ObservableObject {
               let s = try? JSONDecoder().decode(BoxStatus.self, from: Data(out.stdout.utf8)) else { return }
         status = s
         let now = phase
+        record(s)
+        if logsOpen { loadLogs() }
         if now == .ready, ompWanted, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
         if now == .ready, previousPhase.isTransitional {
             play("Hero")
@@ -209,6 +250,11 @@ final class BoxModel: ObservableObject {
         Task {
             if let out = try? await Self.run(jadebox, ["pi-config"]), out.code == 0 { copy(out.stdout) }
         }
+    }
+
+    func openDashboard() {
+        let url = UserDefaults.standard.string(forKey: "dashboardURL") ?? "https://dashboard.instabox.sh/dashboard"
+        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
     }
 
     func openInTerminal(_ sub: String) {
