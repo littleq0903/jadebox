@@ -154,9 +154,21 @@ final class BoxModel: ObservableObject {
     @Published var logsOpen = false
     @Published var logLines: [String] = []
 
+    /// The logs page was opened from the Machines tab: Back returns there.
+    @Published var logsFromMachines = false
+
+    func openLogs(_ box: String) {
+        if box != selected { select(box) }
+        showBoxes = true
+        logsFromMachines = true
+        logLines = []
+        logsOpen = true
+        loadLogs()
+    }
+
     func toggleLogs() {
         logsOpen.toggle()
-        if logsOpen { loadLogs() }
+        if logsOpen { logsFromMachines = false; logLines = []; loadLogs() }
     }
 
     private func loadLogs() {
@@ -295,7 +307,8 @@ final class BoxModel: ObservableObject {
             while !Task.isCancelled {
                 await self?.refresh()
                 let fast = (self?.phase.isTransitional ?? false) || !(self?.busyByBox.isEmpty ?? true)
-                try? await Task.sleep(for: .seconds(fast ? 5 : 15))
+                let tail = self?.logsOpen ?? false
+                try? await Task.sleep(for: .seconds(tail ? 3 : fast ? 5 : 15))
             }
         }
     }

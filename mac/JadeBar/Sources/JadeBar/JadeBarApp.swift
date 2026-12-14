@@ -144,12 +144,17 @@ enum Snapshot {
         let one = [two[0]]
         let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
             ("ready", base, one, false), ("machines", base, two, true), ("stopped", stopped, one, false),
-            ("empty", absent, [], false), ("queued", queued, one, false), ("setup", setup, one, false)]
+            ("empty", absent, [], false), ("queued", queued, one, false), ("setup", setup, one, false),
+            ("logs", setup, one, true)]
         for (name, st, boxes, open) in states {
             let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
                              prefill: name == "ready" ? prefill : [],
                              boxes: boxes, gpus: gpus, showBoxes: open)
             m.keyKind = name == "empty" ? "none" : "oauth"
+            if name == "logs" {
+                m.logsOpen = true; m.logsFromMachines = true
+                m.logLines = (1...30).map { "==> 11:1\($0 % 10):0\($0 % 10) loading layer \($0)/40  vram \(Double($0) * 0.98) GiB" } + ["ok  jade ready"]
+            }
             let r = ImageRenderer(content: PanelView().environmentObject(m))
             r.scale = 2
             guard let cg = r.cgImage else { continue }

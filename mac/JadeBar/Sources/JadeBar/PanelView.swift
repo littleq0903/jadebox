@@ -8,6 +8,10 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.logsOpen {
+                logsHeader
+                logsPage
+            } else {
             tabs
             if machinesTab {
                 machines
@@ -24,7 +28,7 @@ struct PanelView: View {
                 if s?.omp != nil, s?.omp != "absent" { ompRow }
                 if let err = model.lastError { errorRow(err) }
                 actions
-                if model.logsOpen { logsDrawer }
+            }
             }
             footer
         }
@@ -168,6 +172,7 @@ struct PanelView: View {
                         GlyphButton(icon: "stop.fill", tint: Theme.stopText) { model.stop(b.box) }.help("Stop")
                             .disabled(b.state != "running")
                     }
+                    GlyphButton(icon: "text.alignleft") { model.openLogs(b.box) }.help("Logs")
                     GlyphButton(icon: "trash") { model.confirmDeleteBox = b.box }.help("Delete")
                 }
                 .disabled(busy != nil)
@@ -431,7 +436,27 @@ struct PanelView: View {
         .frame(width: 26, height: 26)
     }
 
-    private var logsDrawer: some View {
+    /// Logs page: back to where it was opened from, the box, then a live tail.
+    private var logsHeader: some View {
+        HStack(spacing: 6) {
+            Button { model.toggleLogs() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                    Text(model.logsFromMachines ? "Machines" : (model.selected ?? "Box"))
+                }
+                .font(.system(size: 12)).foregroundStyle(Theme.detail).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Text(model.selected ?? "").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.name)
+            Spacer()
+            GlyphButton(icon: "terminal") { model.openInTerminal("logs") }.help("Follow in Terminal")
+        }
+        .padding(.horizontal, 14).frame(height: 32)
+        .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+    }
+
+    private var logsPage: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -448,7 +473,7 @@ struct PanelView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 170) // a ScrollView has no height of its own in the menu bar window
+            .frame(height: 420) // a ScrollView has no height of its own in the menu bar window
             .onChange(of: model.logLines) { _, l in proxy.scrollTo(l.count - 1, anchor: .bottom) }
             .onAppear { proxy.scrollTo(model.logLines.count - 1, anchor: .bottom) }
         }
