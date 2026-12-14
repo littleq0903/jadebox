@@ -84,6 +84,7 @@ struct PanelView: View {
                 }
                 .ruled(v: 10)
             }
+            if model.keyKind == "none", !model.editingKey { tailscaleRow }
             ForEach(model.gpus) { g in
                 RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
                     HStack(spacing: 8) {
@@ -101,6 +102,17 @@ struct PanelView: View {
             }
         }
         .background(Color.black.opacity(0.12))
+    }
+
+    /// No key saved: each new box asks for a browser login. Connect sets up an OAuth client instead.
+    private var tailscaleRow: some View {
+        HStack(spacing: 8) {
+            Text("Tailscale").font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+            Spacer(minLength: 8)
+            ConfirmButton(title: "Connect", fill: .white.opacity(0.08), text: Theme.name) { model.connectTailscale() }
+                .help("Create an OAuth client with the auth_keys write scope and tag:llm, then paste its secret here")
+        }
+        .ruled(v: 10)
     }
 
     /// Boxes being created that `jadebox ls` does not list yet.
@@ -150,7 +162,7 @@ struct PanelView: View {
                 Group {
                     if b.phase == "queued" {
                         GlyphButton(icon: "xmark") { model.cancelQueue(b.box) }.help("Leave the GPU line")
-                    } else if b.state == "stopped" {
+                    } else if ["stopped", "suspended", "paused"].contains(b.state) {
                         GlyphButton(icon: "play.fill", tint: Theme.startText) { model.start(b.box) }.help("Start")
                     } else {
                         GlyphButton(icon: "stop.fill", tint: Theme.stopText) { model.stop(b.box) }.help("Stop")
@@ -266,7 +278,7 @@ struct PanelView: View {
     private var keyRow: some View {
         HStack(spacing: 8) {
             Theme.label("Key").frame(width: 74, alignment: .leading)
-            SecureField("tskey-…", text: $model.keyDraft)
+            SecureField("tskey-client-…", text: $model.keyDraft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.fieldValue)
@@ -399,9 +411,12 @@ struct PanelView: View {
             Button("Collect Diagnostics") { model.collectDiagnostics() }
                 .disabled(model.selected == nil || model.busy != nil)
             Divider()
-            Button("Tailscale Key…") { model.editingKey = true }
-            if let k = s?.tsKey, k != "none" {
+            Button("Tailscale Key…") { model.connectTailscale() }
+            if let k = model.keyKind, k != "none" {
                 Button("Forget Tailscale Key") { model.forgetKey() }
+            }
+            Picker("Menu Bar", selection: $model.menuBarMetric) {
+                ForEach(MenuBarMetric.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Sounds", isOn: $model.soundsOn)
             Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },

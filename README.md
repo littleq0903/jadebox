@@ -65,14 +65,17 @@ git clone <this repo> instabox-llm && cd instabox-llm
 mac/build.sh                  # builds JadeBar into ~/Applications and opens it
 ```
 
-1. **Tailscale access** (JadeBar ⋯ → Tailscale Key…, or `bin/jadebox set-authkey`; stored in macOS Keychain):
-   - **Nothing saved**: Create opens a Tailscale login page in your browser; approve the box once.
-   - **OAuth client secret** (`tskey-client-…`), fully automatic: admin console → Settings → OAuth clients, scope
-     `auth_keys` (write), tag `tag:llm`, and `"tag:llm": ["autogroup:admin"]` under `tagOwners` in your tailnet
-     policy. Boxes join pre-approved; the secret does not expire.
+1. **Tailscale access** (stored in macOS Keychain):
+   - **OAuth client** (recommended, set up once): click **Connect** in JadeBar's Machines tab. It opens the admin
+     console's OAuth clients page: add `"tag:llm": ["autogroup:admin"]` under `tagOwners` in your tailnet policy
+     first, then generate a client with the `auth_keys` (write) scope and tag `tag:llm`, and paste its secret
+     (`tskey-client-…`) into JadeBar. From then on every box joins your tailnet on its own, pre-approved; the
+     secret does not expire. (CLI: `bin/jadebox set-authkey`.)
+   - **Nothing saved**: Create opens a Tailscale login page in your browser; approve each new box once.
    - **Auth key** (`tskey-auth-…`): a reusable key from Settings → Keys (expires after at most 90 days).
 2. Click **Create**. The first setup takes roughly 20–40 minutes once a GPU is assigned; `bin/jadebox logs` follows it.
 3. When the icon turns green, copy the endpoint, or flip **omp default**.
+   ⋯ → **Menu Bar** shows session cost, cost per hour or decode speed next to the icon.
 
 ```bash
 curl https://jade-5090.<tailnet>.ts.net/v1/chat/completions -H 'Content-Type: application/json' -d '{

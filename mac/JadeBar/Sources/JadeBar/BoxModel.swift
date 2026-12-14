@@ -226,6 +226,35 @@ final class BoxModel: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var previousPhase: Phase = .unknown
     private var previousState: String?
+    /// What the saved Tailscale key is: "none" (browser login), "authkey" or "oauth". Not per box.
+    @Published var keyKind: String?
+
+    /// Shown next to the menu bar icon.
+    @Published var menuBarMetric = MenuBarMetric(rawValue: UserDefaults.standard.string(forKey: "menuBarMetric") ?? "") ?? .none {
+        didSet { UserDefaults.standard.set(menuBarMetric.rawValue, forKey: "menuBarMetric") }
+    }
+
+    var menuBarText: String? {
+        switch menuBarMetric {
+        case .none: return nil
+        case .sessionCost:
+            let costs = boxes.compactMap(\.sessionCostUSD)
+            return costs.isEmpty ? nil : String(format: "$%.2f", costs.reduce(0, +))
+        case .hourly:
+            return runningUSDPerHour > 0 ? String(format: "$%.2f/h", runningUSDPerHour) : nil
+        case .decode:
+            guard phase == .ready, let t = status?.lastDecodeTps else { return nil }
+            return "\(Int(t.rounded())) tok/s"
+        }
+    }
+
+    /// One click towards a Tailscale OAuth client: opens the admin console's OAuth clients page and asks for
+    /// the secret it shows (tskey-client-...).
+    func connectTailscale() {
+        if let u = URL(string: "https://login.tailscale.com/admin/settings/oauth") { NSWorkspace.shared.open(u) }
+        editingKey = true
+    }
+
     @Published var soundsOn = UserDefaults.standard.object(forKey: "soundsOn") as? Bool ?? true {
         didSet { UserDefaults.standard.set(soundsOn, forKey: "soundsOn") }
     }
@@ -268,6 +297,9 @@ final class BoxModel: ObservableObject {
     }
 
     func refresh() async {
+        if let out = try? await Self.run(jadebox, ["key-kind"]), out.code == 0 {
+            keyKind = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if gpus.isEmpty, let out = try? await Self.run(jadebox, ["gpus"]), out.code == 0 {
             gpus = (try? JSONDecoder().decode([GpuOption].self, from: Data(out.stdout.utf8))) ?? []
         }
@@ -453,7 +485,7 @@ final class BoxModel: ObservableObject {
     nonisolated static func run(_ exe: String, _ args: [String],
                                 input: String? = nil,
                                 onLine: (@Sendable (String) -> Void)? = nil) async throws -> Output {
-        let polling = args.contains("status") || args.contains("ls") || args.contains("gpus")
+        let polling = args.contains("status") || args.contains("ls") || args.contains("gpus") || args.contains("key-kind")
         if !polling { AppLog.write("$ jadebox \(args.joined(separator: " "))") }
         do {
             let out = try await runProcess(exe, args, input: input, onLine: onLine)
@@ -545,6 +577,19 @@ enum AppLog {
             if let t = lastFailure[key], Date().timeIntervalSince(t) < 60 { return false }
             lastFailure[key] = Date()
             return true
+        }
+    }
+}
+
+enum MenuBarMetric: String, CaseIterable, Identifiable {
+    case none = "", sessionCost, hourly, decode
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "Icon Only"
+        case .sessionCost: "Session Cost"
+        case .hourly: "Cost per Hour"
+        case .decode: "Decode Speed"
         }
     }
 }

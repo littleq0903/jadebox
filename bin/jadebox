@@ -733,6 +733,7 @@ esac
 
 case "${1:-}" in
     set-authkey) shift; cmd_set_authkey "$@" ;;
+    key-kind) key_kind ;;
     create) shift; cmd_create "$@" ;;
     resume) cmd_resume ;;
     cancel) cmd_cancel ;;

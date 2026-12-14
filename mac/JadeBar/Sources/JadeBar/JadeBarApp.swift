@@ -17,6 +17,7 @@ struct JadeBarApp: App {
             PanelView().environmentObject(model)
         } label: {
             Image(nsImage: StatusIcon.make(phase: model.phase))
+            if let t = model.menuBarText { Text(t).monospacedDigit() }
         }
         .menuBarExtraStyle(.window)
     }
@@ -148,6 +149,7 @@ enum Snapshot {
             let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
                              prefill: name == "ready" ? prefill : [],
                              boxes: boxes, gpus: gpus, showBoxes: open)
+            m.keyKind = name == "empty" ? "none" : "oauth"
             let r = ImageRenderer(content: PanelView().environmentObject(m))
             r.scale = 2
             guard let cg = r.cgImage else { continue }
