@@ -164,7 +164,11 @@ final class BoxModel: ObservableObject {
             guard let out = try? await Self.run(jadebox, boxArgs(["logs", "--tail", "40"])) else { return }
             logLines = out.stdout
                 .replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
-                .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                // curl and friends redraw a line with \r: keep what it shows last
+                .map { String($0.split(separator: "\r", omittingEmptySubsequences: true).last ?? "") }
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty
+                    && !$0.contains("% Total") && !$0.contains("Dload  Upload") }
         }
     }
 

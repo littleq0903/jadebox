@@ -448,8 +448,9 @@ struct PanelView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 96)
-            .onChange(of: model.logLines.count) { _, n in proxy.scrollTo(n - 1, anchor: .bottom) }
+            .frame(height: 170) // a ScrollView has no height of its own in the menu bar window
+            .onChange(of: model.logLines) { _, l in proxy.scrollTo(l.count - 1, anchor: .bottom) }
+            .onAppear { proxy.scrollTo(model.logLines.count - 1, anchor: .bottom) }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Theme.logBg)
@@ -560,10 +561,12 @@ struct RowButton<Label: View>: View {
 }
 
 /// MenuBarExtra's window keeps its bottom edge when its content shrinks, so the panel slides down away from the
-/// menu bar (after a cancel or delete removes rows). This keeps the top edge where the system put it on opening.
+/// menu bar (switching to the shorter Machines tab, a cancel or delete removing rows). This pins the top edge just
+/// under the menu bar: where the system last placed it, else the bottom of the status item's window.
 struct TopPin: NSViewRepresentable {
     final class PinView: NSView {
         private var top: CGFloat?
+        private var adjusting = false
         private var tokens: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
@@ -571,17 +574,29 @@ struct TopPin: NSViewRepresentable {
             tokens.forEach(NotificationCenter.default.removeObserver)
             tokens = []
             guard let w = window else { return }
-            top = w.frame.maxY
             let nc = NotificationCenter.default
-            tokens.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.top = w.frame.maxY }
-            })
-            tokens.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
+            // The system shows the panel by moving it under the status item: remember that top edge.
+            tokens.append(nc.addObserver(forName: NSWindow.didMoveNotification, object: w, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let top = self?.top, abs(w.frame.maxY - top) > 0.5 else { return }
-                    w.setFrameOrigin(NSPoint(x: w.frame.minX, y: top - w.frame.height))
+                    guard let self, !self.adjusting else { return }
+                    self.top = w.frame.maxY
                 }
             })
+            tokens.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pin(w) }
+            })
+        }
+
+        private func statusItemBottom() -> CGFloat? {
+            NSApp.windows.first { String(describing: type(of: $0)).contains("StatusBarWindow") }?.frame.minY
+        }
+
+        private func pin(_ w: NSWindow) {
+            guard let top = top ?? statusItemBottom(), abs(w.frame.maxY - top) > 0.5 else { return }
+            AppLog.write("panel: resized to \(Int(w.frame.height)), top \(Int(w.frame.maxY)) -> \(Int(top))")
+            adjusting = true
+            w.setFrameOrigin(NSPoint(x: w.frame.minX, y: top - w.frame.height))
+            adjusting = false
         }
 
         deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
