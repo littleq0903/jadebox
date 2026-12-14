@@ -1,4 +1,36 @@
-.build/
+# Local overrides: personal settings live here, never in config.env
 config.local.env
-.DS_Store
+*.local.env
+.env
+.env.*
+
+# Generated for the box at create time (normally in a temp dir)
+box/box.env
+box/authorized_key.pub
+
+# Credentials that must never be committed
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+tskey-*
+.claude/settings.local.json
+
+# Swift / Xcode build output
+.build/
 .swiftpm/
+DerivedData/
+xcuserdata/
+*.app/
+
+# Backups, editors, OS
+*.bak
+*.bak-*
+*.orig
+*.tmp
+*.swp
+*~
+.DS_Store
+.vscode/
+.idea/
