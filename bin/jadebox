@@ -443,7 +443,10 @@ setup_status() {
     esac
     [ -n "$job" ] || return 0
     st=$(instabox jobs ls "$BOX_NAME" --json 2>/dev/null |
-        jq -r --arg j "$job" '[.[] | select((.id // .jobId) == $j)][0].status // empty')
+        jq -r --arg j "$job" '[(.jobs? // .)[] | select((.id // .jobId) == $j)][0]
+            | if . == null then empty
+              elif .status == "exited" and .exitCode != null then "exited(\(.exitCode))"
+              else .status end')
     SETUP_LINE=$(instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1)
     case "$st" in
         running|"") SETUP=running ;;
