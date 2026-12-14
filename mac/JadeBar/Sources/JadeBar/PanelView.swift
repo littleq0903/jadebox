@@ -89,12 +89,12 @@ struct PanelView: View {
     private var keyRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "key.fill").foregroundStyle(.secondary).frame(width: 16)
-            SecureField("Tailscale auth key", text: $model.keyDraft)
+            SecureField("Auth key or OAuth client secret", text: $model.keyDraft)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { model.saveKey() }
             Button("Save") { model.saveKey() }
                 .disabled(!model.keyDraft.hasPrefix("tskey-"))
-            if model.editingKey, s?.authKey == true {
+            if model.editingKey {
                 Button { model.editingKey = false; model.keyDraft = "" } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
             }
@@ -199,7 +199,10 @@ struct PanelView: View {
                 Menu {
                     Toggle("Launch at Login", isOn: Binding(get: { model.launchAtLogin },
                                                             set: { _ in model.toggleLaunchAtLogin() }))
-                    Button("Tailscale Auth Key…") { model.editingKey = true }
+                    Button("Tailscale Key…") { model.editingKey = true }
+                    if let k = s?.tsKey, k != "none" {
+                        Button("Forget Tailscale Key") { model.forgetKey() }
+                    }
                     Divider()
                     Button("Refresh") { Task { await model.refresh() } }
                     Divider()
@@ -215,7 +218,7 @@ struct PanelView: View {
         switch phase {
         case .absent:
             Button { model.create() } label: { Label("Create", systemImage: "plus") }
-                .buttonStyle(.borderedProminent).disabled(disabled || s?.authKey != true)
+                .buttonStyle(.borderedProminent).disabled(disabled)
         case _ where s?.state == "stopped":
             Button { model.start() } label: { Label("Start", systemImage: "play.fill") }
                 .buttonStyle(.borderedProminent).tint(.green).disabled(disabled)

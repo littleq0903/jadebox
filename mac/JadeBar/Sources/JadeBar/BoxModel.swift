@@ -22,7 +22,7 @@ struct BoxStatus: Decodable, Equatable {
     var sshHost: String?
     var sshUser: String?
     var oomKills: Int?
-    var authKey: Bool?
+    var tsKey: String?        // "none" (browser login), "authkey", "oauth"
     var omp: String?          // "absent", "on", "off"
 }
 
@@ -71,7 +71,7 @@ final class BoxModel: ObservableObject {
         didSet { UserDefaults.standard.set(ompWanted, forKey: "ompWanted") }
     }
 
-    var needsKey: Bool { status?.authKey == false || editingKey }
+    var needsKey: Bool { editingKey }
     var ompOn: Bool { status?.omp == "on" || ompWanted }
 
     func saveKey() {
@@ -181,6 +181,8 @@ final class BoxModel: ObservableObject {
             await refresh()
         }
     }
+
+    func forgetKey() { runQuiet(["set-authkey", "--clear"]) }
 
     func copyPiConfig() {
         Task {

@@ -30,23 +30,38 @@ authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_
 box_json() { instabox get "$BOX_NAME" --json 2>/dev/null; }
 
 cmd_set_authkey() {
-    if [ "${1:-}" = "--stdin" ]; then
+    case "${1:-}" in
+    --clear)
+        security delete-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" >/dev/null 2>&1 || true
+        say "Tailscale key removed: new boxes join with a browser login"
+        return ;;
+    --stdin)
         # From JadeBar: one line on stdin. security -i reads its command from stdin, keeping the key out of argv.
         local key; IFS= read -r key || true
-        printf '%s' "$key" | grep -Eq '^tskey-[A-Za-z0-9-]+$' || die "not a Tailscale auth key (tskey-...)"
+        printf '%s' "$key" | grep -Eq '^tskey-[A-Za-z0-9-]+$' || die "not a Tailscale key (tskey-auth-... or tskey-client-...)"
         printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$KEYCHAIN_ACCOUNT" "$key" |
-            security -i >/dev/null || die "could not save to Keychain"
-    else
-        say "paste a reusable Tailscale auth key (tskey-auth-...) when asked; it is not echoed"
+            security -i >/dev/null || die "could not save to Keychain" ;;
+    *)
+        say "paste a reusable auth key (tskey-auth-...) or an OAuth client secret (tskey-client-...); it is not echoed"
         # -w as the last option makes security prompt for the value, so it never appears in argv.
         security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w ||
-            die "could not save to Keychain"
-    fi
-    case "$(authkey)" in tskey-*) ;; *) die "saved value does not look like a Tailscale auth key" ;; esac
-    say "Tailscale auth key saved to Keychain"
+            die "could not save to Keychain" ;;
+    esac
+    case "$(key_kind)" in
+        oauth) say "OAuth client secret saved: boxes join as ${TS_TAGS:-$TS_OAUTH_TAG}" ;;
+        authkey) say "Tailscale auth key saved" ;;
+        *) die "saved value is not a Tailscale key" ;;
+    esac
 }
 
-has_authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" >/dev/null 2>&1; }
+# none | authkey | oauth (the value itself is never printed)
+key_kind() {
+    case "$(authkey)" in
+        tskey-client-*) echo oauth ;;
+        tskey-*) echo authkey ;;
+        *) echo none ;;
+    esac
+}
 
 # omp state: "absent" (no omp config), "on" (default is jade), "off"
 omp_state() {
@@ -57,16 +72,56 @@ omp_state() {
     esac
 }
 
+# Joins the box to the tailnet: OAuth client secret or auth key from Keychain (on stdin, never in argv),
+# else a browser login whose URL is opened on this Mac.
 tailscale_up() {
-    local tags=""
-    [ -n "$TS_TAGS" ] && tags="--advertise-tags=$TS_TAGS"
-    authkey | instabox exec "$BOX_NAME" --stdin --timeout 120 -- \
-        "sudo tailscale up --auth-key=file:/dev/stdin --hostname=$TS_HOSTNAME $tags --reset" >&2
+    local kind tags=""; kind=$(key_kind)
+    case "$kind" in
+    oauth)
+        tags="--advertise-tags=${TS_TAGS:-$TS_OAUTH_TAG}"
+        # An OAuth client secret works as an auth key; the query string makes a lasting, pre-approved node.
+        { authkey; printf '?ephemeral=false&preauthorized=true'; } |
+            instabox exec "$BOX_NAME" --stdin --timeout 120 -- \
+            "sudo tailscale up --auth-key=file:/dev/stdin --hostname=$TS_HOSTNAME $tags --reset" >&2 ;;
+    authkey)
+        [ -n "$TS_TAGS" ] && tags="--advertise-tags=$TS_TAGS"
+        authkey | instabox exec "$BOX_NAME" --stdin --timeout 120 -- \
+            "sudo tailscale up --auth-key=file:/dev/stdin --hostname=$TS_HOSTNAME $tags --reset" >&2 ;;
+    *)
+        tailscale_browser_login ;;
+    esac
+}
+
+tailscale_browser_login() {
+    instabox exec "$BOX_NAME" --timeout 30 -- \
+        "sudo rm -f /tmp/ts-login.log; sudo sh -c 'nohup tailscale up --hostname=$TS_HOSTNAME --reset >/tmp/ts-login.log 2>&1 &'" >&2 ||
+        return 1
+    local url=""
+    for _ in $(seq 1 30); do
+        url=$(instabox exec "$BOX_NAME" --timeout 15 -- \
+            "grep -o 'https://login.tailscale.com/[^ ]*' /tmp/ts-login.log | head -1" 2>/dev/null | tr -d '\r\n')
+        [ -n "$url" ] && break
+        ts_running && return 0
+        sleep 2
+    done
+    [ -n "$url" ] || { say "no Tailscale login URL appeared"; return 1; }
+    say "approve $TS_HOSTNAME in your browser: $url"
+    open "$url" 2>/dev/null || true
+    for _ in $(seq 1 120); do # 10 min
+        ts_running && { say "$TS_HOSTNAME joined the tailnet"; return 0; }
+        sleep 5
+    done
+    say "Tailscale login was not approved within 10 minutes"
+    return 1
+}
+
+ts_running() {
+    [ "$(instabox exec "$BOX_NAME" --timeout 15 -- "tailscale status --json 2>/dev/null | jq -r .BackendState" 2>/dev/null |
+        tr -d '\r\n')" = Running ]
 }
 
 cmd_create() {
     box_json >/dev/null && die "$BOX_NAME already exists (jadebox delete first, or set BOX_NAME)"
-    [ -n "$(authkey)" ] || die "no Tailscale auth key in Keychain: run jadebox set-authkey"
     [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
 
     local tmp; tmp=$(mktemp -d)
@@ -207,7 +262,7 @@ cmd_status() {
         --arg model "$JADE_MODEL_ID" --arg ctx "${m_ctx:-$QWEN4_MAX_CTX}" --arg setupLine "$SETUP_LINE" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
-        --argjson authKey "$(has_authkey && echo true || echo false)" --arg omp "$(omp_state)" '
+        --arg tsKey "$(key_kind)" --arg omp "$(omp_state)" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
         {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model,
@@ -218,7 +273,7 @@ cmd_status() {
          setupLine: (if $setupLine == "" then null else $setupLine end),
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
-         oomKills: ($oom | num), authKey: $authKey, omp: $omp}')
+         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
                (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
@@ -322,7 +377,7 @@ PY
 usage() {
     cat >&2 <<EOF
 usage: jadebox <command>
-  set-authkey [--stdin]  store a reusable Tailscale auth key in Keychain
+  set-authkey [--stdin|--clear]  Tailscale auth key or OAuth client secret in Keychain (none: browser login)
   create             new box: CUDA, Tailscale, SSH key, jade at ${QWEN4_MAX_CTX} ctx (setup runs in background)
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node

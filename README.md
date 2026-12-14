@@ -26,8 +26,12 @@ shows its state and endpoint and starts, stops, creates and deletes it.
    mac/build.sh
    ```
 
-2. Make a **reusable** auth key in the Tailscale admin console (Settings → Keys) and paste it into the key field
-   JadeBar shows (later: ⋯ → Tailscale Auth Key…). It goes to Keychain. From a terminal: `bin/jadebox set-authkey`.
+2. Pick how new boxes join your tailnet (JadeBar ⋯ → Tailscale Key…, or `bin/jadebox set-authkey`; kept in Keychain):
+   - **Nothing saved**: Create opens a Tailscale login page in your browser; approve the box once.
+   - **OAuth client secret** (`tskey-client-…`), fully automatic: admin console → Settings → OAuth clients, scope
+     `auth_keys` (write), tag `tag:llm`. Add `"tag:llm": ["autogroup:admin"]` to `tagOwners` in your tailnet policy.
+     Boxes join pre-approved as `tag:llm`; the secret does not expire.
+   - **Auth key** (`tskey-auth-…`): reusable key from Settings → Keys. Expires after at most 90 days.
 
 3. Click **Create** in the menu bar (or `bin/jadebox create`). It waits for a free RTX 5090, installs CUDA 13 and
    Tailscale, adds `~/.ssh/id_ed25519.pub`, then runs jade's `./setup.sh --service` in the background: build,
@@ -59,7 +63,7 @@ Settings live in [config.env](config.env); put overrides in `config.local.env` (
 
 ## Notes
 
-- The Tailscale auth key stays in Keychain. It reaches the box on stdin (`tailscale up --auth-key=file:/dev/stdin`),
+- The Tailscale key or OAuth secret stays in Keychain. It reaches the box on stdin (`tailscale up --auth-key=file:/dev/stdin`),
   never in arguments, files or snapshots.
 - jade has no authentication; it listens on `127.0.0.1` and only `tailscale serve` exposes it, to your tailnet.
 - The 5090 box has 24 GiB of RAM; jade recommends 32 GB (11.5 GB stays pinned). It meets jade's 16 GB minimum.
