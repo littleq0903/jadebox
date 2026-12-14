@@ -92,6 +92,7 @@ bin/jadebox ssh               # SSH over the tailnet with your key
 bin/jadebox endpoint          # print the base URL
 bin/jadebox omp [off]         # make this box omp's default model (provider "instabox"), or restore the previous one
 bin/jadebox pi-config         # pi provider JSON
+bin/jadebox diag              # one debug report: Mac action log, instabox console/operations, box logs
 bin/jadebox delete --yes      # remove the box, its weights and its tailnet node
 ```
 

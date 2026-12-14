@@ -385,6 +385,30 @@ final class BoxModel: ObservableObject {
         }
     }
 
+    /// `jadebox diag` for the selected box, then shows the report in Finder.
+    func collectDiagnostics() {
+        guard let box = selected else { return }
+        busyByBox[box] = "Collecting logs"
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(jadebox, boxArgs(["diag"], box: box))
+            busyByBox[box] = nil
+            let path = out?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if out?.code == 0, !path.isEmpty {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            } else {
+                lastError = out?.stderrTail ?? "Could not collect logs"
+            }
+        }
+    }
+
+    /// jadebox's action log, else the logs folder.
+    func openLog() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/instabox-llm/logs")
+        let file = dir.appendingPathComponent("jadebox.log")
+        NSWorkspace.shared.open(FileManager.default.fileExists(atPath: file.path) ? file : dir)
+    }
+
     func openDashboard() {
         let url = UserDefaults.standard.string(forKey: "dashboardURL") ?? "https://dashboard.instabox.sh/dashboard"
         if let u = URL(string: url) { NSWorkspace.shared.open(u) }
@@ -429,6 +453,22 @@ final class BoxModel: ObservableObject {
     nonisolated static func run(_ exe: String, _ args: [String],
                                 input: String? = nil,
                                 onLine: (@Sendable (String) -> Void)? = nil) async throws -> Output {
+        let polling = args.contains("status") || args.contains("ls") || args.contains("gpus")
+        if !polling { AppLog.write("$ jadebox \(args.joined(separator: " "))") }
+        do {
+            let out = try await runProcess(exe, args, input: input, onLine: onLine)
+            if !polling || (out.code != 0 && AppLog.due(args.first { !$0.hasPrefix("-") } ?? "")) {
+                AppLog.write("  exit \(out.code)\(out.stderrTail.map { ": " + $0 } ?? "")  [jadebox \(args.joined(separator: " "))]")
+            }
+            return out
+        } catch {
+            AppLog.write("  could not run \(exe): \(error.localizedDescription)")
+            throw error
+        }
+    }
+
+    private nonisolated static func runProcess(_ exe: String, _ args: [String], input: String?,
+                                               onLine: (@Sendable (String) -> Void)?) async throws -> Output {
         try await withCheckedThrowingContinuation { cont in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: exe)
@@ -477,5 +517,34 @@ final class LineBuffer: @unchecked Sendable {
             return last
         }
         return nil
+    }
+}
+
+/// ~/Library/Logs/JadeBar.log: every jadebox action JadeBar runs, its exit code and last message,
+/// and failures to run jadebox at all. Status polls are logged only when they fail, at most once a minute.
+enum AppLog {
+    private static let queue = DispatchQueue(label: "JadeBar.log")
+    nonisolated(unsafe) private static var lastFailure: [String: Date] = [:]
+    static let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/JadeBar.log")
+
+    nonisolated static func write(_ line: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        queue.async {
+            let data = Data("\(stamp) \(line)\n".utf8)
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(data); try? h.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
+    }
+
+    /// True once a minute per key: rate limit for repeating failures.
+    nonisolated static func due(_ key: String) -> Bool {
+        queue.sync {
+            if let t = lastFailure[key], Date().timeIntervalSince(t) < 60 { return false }
+            lastFailure[key] = Date()
+            return true
+        }
     }
 }

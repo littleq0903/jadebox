@@ -12,7 +12,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 STATE_DIR=$HOME/.jadebox
 mkdir -p "$STATE_DIR"
 
-log() { printf '==> %s\n' "$*"; }
+# Every run is kept in ~/.jadebox/bootstrap.log (jadebox diag reads it), as well as printed.
+exec > >(tee -a "$STATE_DIR/bootstrap.log") 2>&1
+printf '\n=== bootstrap.sh %s  %s\n' "${1:-}" "$(date -u +%FT%TZ)"
+log_exit() { local rc=$?; printf '=== exit %s  %s\n' "$rc" "$(date -u +%FT%TZ)"; }
+trap log_exit EXIT
+
+log() { printf '==> %s %s\n' "$(date -u +%T)" "$*"; }
 
 apt_install() {
     local missing=()
@@ -145,7 +151,14 @@ EOF
     sudo systemctl enable strata-instabox.service # serving already; from the next boot on, systemd starts it
 
     log "Waiting for Strata /health"
-    wait_health strata-instabox || { echo "Strata did not become healthy" >&2; "$strata" launch --status >&2; exit 1; }
+    wait_health strata-instabox || {
+        echo "Strata did not become healthy" >&2
+        "$strata" launch --status >&2
+        find ~ -maxdepth 7 -type f -name '*.log' -path '*strata*' -mmin -120 2>/dev/null | head -6 |
+            while read -r f; do echo "--- $f" >&2; tail -n 40 "$f" >&2; done
+        exit 1
+    }
+    "$strata" launch --status || true
     publish
 }
 

@@ -349,6 +349,7 @@ struct PanelView: View {
             Text(err).font(.system(size: 11.5)).foregroundStyle(Theme.stopText)
                 .lineLimit(3).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            GlyphButton(icon: "doc.text.magnifyingglass") { model.openLog() }.help("Open log")
             GlyphButton(icon: "xmark") { model.lastError = nil }
         }
         .ruled()
@@ -393,6 +394,9 @@ struct PanelView: View {
                 .disabled(s?.endpoint == nil)
             Button("Follow Logs in Terminal") { model.openInTerminal("logs") }
                 .disabled(phase == .absent)
+            Button("Open Log") { model.openLog() }
+            Button("Collect Diagnostics") { model.collectDiagnostics() }
+                .disabled(model.selected == nil || model.busy != nil)
             Divider()
             Button("Tailscale Key…") { model.editingKey = true }
             if let k = s?.tsKey, k != "none" {

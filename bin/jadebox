@@ -15,6 +15,32 @@ export INSTABOX_NO_UPDATE_CHECK=1
 STATE_DIR="$HOME/.config/instabox-llm"
 mkdir -p "$STATE_DIR"
 CURRENT_FILE="$STATE_DIR/current"
+LOG_DIR="$STATE_DIR/logs"
+mkdir -p "$LOG_DIR"
+
+# Actions that change a box keep their messages in logs/jadebox.log (timestamped), as well as on stderr.
+# Secrets never reach stderr: keys go to Keychain or the box's stdin only.
+CLEANUP_DIR=""
+on_exit() {
+    local rc=$?
+    [ -n "$CLEANUP_DIR" ] && rm -rf "${CLEANUP_DIR:?}"
+    [ -n "${ACTION_LOG:-}" ] && printf '%s == exit %s\n' "$(date -u +%FT%TZ)" "$rc" >>"$ACTION_LOG"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+log_actions() {
+    ACTION_LOG="$LOG_DIR/jadebox.log"
+    if [ -f "$ACTION_LOG" ] && [ "$(wc -c <"$ACTION_LOG")" -gt 2000000 ]; then # keep it small
+        tail -n 5000 "$ACTION_LOG" >"$ACTION_LOG.tmp" && mv "$ACTION_LOG.tmp" "$ACTION_LOG"
+    fi
+    local who="--box $BOX_NAME "; [ "$1" = create ] && who=""
+    printf '\n%s == jadebox %s%s (pid %s)\n' "$(date -u +%FT%TZ)" "$who" "$*" "$$" >>"$ACTION_LOG"
+    exec 2> >(while IFS= read -r l; do
+        printf '%s %s\n' "$(date -u +%T)" "$l" >>"$ACTION_LOG"
+        printf '%s\n' "$l" >&2
+    done)
+}
 
 die() { echo "jadebox: $*" >&2; exit 1; }
 say() { echo "==> $*" >&2; }
@@ -240,7 +266,7 @@ cmd_resume() {
 # Steps after the box runs. Each one is safe to repeat.
 provision() {
     local tmp; tmp=$(mktemp -d)
-    trap 'rm -rf "${tmp:?}"' EXIT
+    CLEANUP_DIR=$tmp
     mkdir "$tmp/jadebox"
     cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
@@ -528,6 +554,50 @@ cmd_ssh() {
     exec instabox ssh "$BOX_NAME" "$@"
 }
 
+# Everything needed to debug a box in one file: this Mac's action log and state, instabox's view (console log,
+# operations, setup job), and from inside the box the bootstrap log, service journals, Strata's own logs and the GPU.
+cmd_diag() {
+    local out
+    out="$LOG_DIR/$BOX_NAME-diag-$(date +%Y%m%d-%H%M%S).txt"
+    {
+        echo "# jadebox diag $BOX_NAME $(date -u +%FT%TZ)"
+        echo "jadebox $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) runtime=$RUNTIME gpu=$GPU model=$MODEL_ID ctx=$CTX"
+        echo; echo "## state"; cat "$STATE" 2>/dev/null
+        echo; echo "## action log (last 300 lines, every box)"; tail -n 300 "$LOG_DIR/jadebox.log" 2>/dev/null
+        echo; echo "## instabox get"; box_json | jq 'del(.metadata.setupLog)' 2>/dev/null
+        echo; echo "## instabox logs (console, operations)"; instabox logs "$BOX_NAME" 2>&1 | tail -n 200
+        local job; job=$(state_get setupJob)
+        if [ -n "$job" ]; then
+            echo; echo "## setup job $job"; instabox jobs logs "$BOX_NAME" "$job" 2>&1 | tail -n 300
+        fi
+        if [ "$(box_json | jq -r .state 2>/dev/null)" = running ]; then
+            echo; echo "## inside the box"
+            instabox exec "$BOX_NAME" --stdin --timeout 120 -- "PORT=$JADE_PORT bash -s" 2>&1 <<'BOX'
+set +e
+sec() { echo; echo "### $*"; }
+sec uname; uname -a; uptime
+sec nvidia-smi; nvidia-smi 2>&1
+sec memory and disk; free -g; df -h / /data
+sec bootstrap.log; tail -n 300 ~/.jadebox/bootstrap.log 2>&1
+for s in jade strata-instabox jadebox-idle-stop.timer; do
+    sec "systemctl $s"; systemctl status "$s" --no-pager -n 0 2>&1
+    sec "journal $s"; journalctl -u "$s" -n 150 --no-pager -o short-iso 2>&1
+done
+sec idle stop; journalctl -t jadebox -n 20 --no-pager -o short-iso 2>&1
+sec health; curl -sS -m 5 "http://127.0.0.1:$PORT/health"; echo; curl -sS -m 5 "http://127.0.0.1:$PORT/v1/models"; echo
+sec tailscale; tailscale status --self --peers=false 2>&1; tailscale serve status 2>&1
+if [ -x ~/.local/bin/strata ]; then
+    sec strata launch --status; ~/.local/bin/strata launch --status 2>&1 | tail -n 60
+    find ~ -maxdepth 7 -type f -name '*.log' -path '*strata*' -mmin -2880 2>/dev/null | head -12 | while read -r f; do
+        sec "$f"; tail -n 120 "$f"
+    done
+fi
+BOX
+        fi
+    } >"$out" 2>&1
+    printf '%s\n' "$out"
+}
+
 cmd_pi_config() {
     local ep; ep=$(endpoint)
     [ -n "$ep" ] || die "no endpoint yet"
@@ -622,6 +692,8 @@ usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else t
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
   omp [off]          make this box omp's default model (off: restore the previous default)
+  diag               write a debug report (Mac log, instabox logs, box logs) and print its path
+log of every action: ~/.config/instabox-llm/logs/jadebox.log
 EOF
     exit 2
 }
@@ -641,6 +713,10 @@ default_box() {
 select_box "${OPT_BOX:-$(default_box)}"
 
 case "${1:-}" in
+    create|resume|cancel|start|stop|delete|omp) log_actions "$@" ;;
+esac
+
+case "${1:-}" in
     set-authkey) shift; cmd_set_authkey "$@" ;;
     create) shift; cmd_create "$@" ;;
     resume) cmd_resume ;;
@@ -656,6 +732,7 @@ case "${1:-}" in
     ssh) shift; cmd_ssh "$@" ;;
     endpoint) endpoint; echo ;;
     pi-config) cmd_pi_config ;;
+    diag) cmd_diag ;;
     omp) shift; cmd_omp "$@" ;;
     *) usage ;;
 esac
