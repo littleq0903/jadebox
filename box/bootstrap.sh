@@ -20,6 +20,22 @@ trap log_exit EXIT
 
 log() { printf '==> %s %s\n' "$(date -u +%T)" "$*"; }
 
+# instabox's gVisor GPU boxes (RTX PRO 6000, L4, T4, A100) have no systemd: there box/services.sh runs the
+# services, started at every boot by an instabox data-init.d hook.
+has_systemd() { [ -d /run/systemd/system ]; }
+
+# svc NAME RUN_AS RESTART MEMLOCK CMD: define a service for services.sh and (re)start it.
+svc() {
+    sudo install -d /etc/jadebox/services /usr/local/lib/jadebox
+    sudo install -m 755 "$HERE/services.sh" /usr/local/lib/jadebox/services.sh
+    printf 'RUN_AS=%q\nRESTART=%q\nMEMLOCK=%q\nCMD=%q\n' "$2" "$3" "$4" "$5" |
+        sudo tee "/etc/jadebox/services/$1" >/dev/null
+    printf '#!/bin/sh\n# jadebox: start its services at boot (box/services.sh)\nsetsid /usr/local/lib/jadebox/services.sh boot </dev/null >/dev/null 2>&1 &\nexit 0\n' |
+        sudo tee /usr/local/lib/instabox/data-init.d/zz-jadebox >/dev/null
+    sudo chmod 755 /usr/local/lib/instabox/data-init.d/zz-jadebox
+    sudo /usr/local/lib/jadebox/services.sh restart "$1"
+}
+
 apt_install() {
     local missing=()
     for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
@@ -75,14 +91,23 @@ phase_base() {
 
     log "Tailscale"
     command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
-    sudo systemctl enable --now tailscaled
+    if has_systemd; then
+        sudo systemctl enable --now tailscaled
+    else
+        # gVisor: userspace networking (no kernel TUN); incoming tailnet connections still reach local ports.
+        svc tailscaled root yes no \
+            "mkdir -p /var/lib/tailscale /run/tailscale && exec /usr/sbin/tailscaled --tun=userspace-networking --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock"
+        for _ in $(seq 1 30); do sudo tailscale status >/dev/null 2>&1 && break; [ -S /run/tailscale/tailscaled.sock ] && break; sleep 1; done
+    fi
     # Login happens next, from the Mac, with the auth key on stdin (never written to disk here).
 }
 
 wait_health() { # service
     for _ in $(seq 1 180); do # up to 30 min: the first start converts part of the weights
         curl -fsS -o /dev/null "http://127.0.0.1:${JADE_PORT}/health" && return 0
-        systemctl is-failed -q "$1" && { journalctl -u "$1" -n 50 --no-pager; return 1; }
+        if has_systemd; then
+            systemctl is-failed -q "$1" && { journalctl -u "$1" -n 50 --no-pager; return 1; }
+        fi
         sleep 10
     done
     return 1
@@ -96,8 +121,18 @@ phase_jade() {
         git clone -q "$JADE_REPO" ~/jade && git -C ~/jade checkout -q "$JADE_REF"
     fi
 
-    log "jade setup (build, weights ~37 GB, systemd service)"
     cd ~/jade
+    if ! has_systemd; then
+        log "jade setup (build, weights ~37 GB)"
+        CUDA=$(find_nvcc13) ./setup.sh
+        log "jade service"
+        svc jade "$(id -un)" yes yes "cd ~/jade/server && exec env CUDA_VISIBLE_DEVICES=0 JADE_PORT=${JADE_PORT} JADE_MODEL_ID=${JADE_MODEL_ID} JADE_DATA=\$HOME/jade-data QWEN4_MAX_CTX=${QWEN4_MAX_CTX} JADE_ENGINE_CMD=\"env CUDA_VISIBLE_DEVICES=0 \$HOME/jade/jade --serve\" flock /tmp/minillm-gpu.lock ./run.sh"
+        log "Waiting for jade /health (first start converts weights: several minutes)"
+        wait_health jade || { echo "jade did not become healthy" >&2; tail -n 60 "$STATE_DIR/logs/jade.log" >&2; exit 1; }
+        publish
+        return
+    fi
+    log "jade setup (build, weights ~37 GB, systemd service)"
     CUDA=$(find_nvcc13) ./setup.sh --service
 
     log "1M context drop-in"
@@ -129,6 +164,9 @@ phase_strata() {
         --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui
 
     log "Boot service"
+    if ! has_systemd; then
+        svc strata-instabox "$(id -un)" no no "$strata launch --preset instabox --yes --no-tui"
+    else
     sudo tee /etc/systemd/system/strata-instabox.service >/dev/null <<EOF
 [Unit]
 Description=Strata serving Qwen4-35B-A3B on 127.0.0.1:${JADE_PORT}
@@ -149,6 +187,7 @@ WantedBy=multi-user.target
 EOF
     sudo systemctl daemon-reload
     sudo systemctl enable strata-instabox.service # serving already; from the next boot on, systemd starts it
+    fi
 
     log "Waiting for Strata /health"
     wait_health strata-instabox || {
@@ -177,6 +216,12 @@ publish() {
     fi
     echo "$endpoint" >"$STATE_DIR/endpoint"
 
+    if ! has_systemd; then
+        # No way to power off from inside a gVisor box: jadebox create set instabox's idle pause instead.
+        date -u +%FT%TZ >"$STATE_DIR/ready"
+        log "Ready: $endpoint (model ${JADE_MODEL_ID})"
+        return
+    fi
     log "Idle stop (${IDLE_STOP_MINUTES} min)"
     sudo install -m 755 "$HERE/idle-stop.sh" /usr/local/bin/jadebox-idle-stop
     printf 'IDLE_STOP_MINUTES=%s\nJADE_PORT=%s\n' "$IDLE_STOP_MINUTES" "$JADE_PORT" |

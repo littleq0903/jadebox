@@ -268,7 +268,7 @@ provision() {
     local tmp; tmp=$(mktemp -d)
     CLEANUP_DIR=$tmp
     mkdir "$tmp/jadebox"
-    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$tmp/jadebox/"
+    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
     {
         for v in RUNTIME JADE_REPO JADE_REF JADE_MODEL_ID JADE_PORT IDLE_STOP_MINUTES \
@@ -279,7 +279,7 @@ provision() {
     } >"$tmp/jadebox/box.env"
 
     say "uploading bootstrap"
-    instabox push "$BOX_NAME" "$tmp/jadebox" /data/home/jadebox >&2 || die "push failed"
+    instabox push "$BOX_NAME" "$tmp/jadebox/" /data/home/jadebox >&2 || die "push failed"
     chmod_cmd='chmod +x ~/jadebox/*.sh'
     instabox exec "$BOX_NAME" -- "$chmod_cmd" >&2
 
@@ -302,6 +302,16 @@ provision() {
     state_set phase setup
     state_set createPid ""
     say "setup job $job running. Follow it: jadebox logs"
+}
+
+# gpu / gpu-inference boxes run under gVisor with no systemd and cannot power themselves off, so instabox's own
+# idle pause (at most 30 min) replaces the idle stop there. Turned on once the model is up: a quiet download
+# during setup must not pause the box.
+idle_pause_once() {
+    case "$TEMPLATE" in gpu|gpu-inference) ;; *) return 0 ;; esac
+    [ -n "$(state_get idlePause)" ] && return 0
+    local m=$(( IDLE_STOP_MINUTES > 30 ? 30 : IDLE_STOP_MINUTES ))
+    instabox auto-suspend "$BOX_NAME" "${m}m" >/dev/null 2>&1 && state_set idlePause "${m}m"
 }
 
 cmd_start() {
@@ -390,7 +400,7 @@ cmd_ls() {
                 [ -n "$g" ] && { state_set gpu "$g"; select_box "$name"; }
             fi
             case "$st" in
-                stopped) if [ "$(jq -r '.queue.state // empty' <<<"$r")" = queued ]; then phase=queued; else phase=stopped; fi ;;
+                stopped|suspended|paused) if [ "$(jq -r '.queue.state // empty' <<<"$r")" = queued ]; then phase=queued; else phase=stopped; fi ;;
                 running) case "$(state_get phase)" in creating|base|setup) phase=setup ;; failed) phase=error ;; *) phase=running ;; esac ;;
                 stopping) phase=stopping ;;
                 error|failed) phase=error ;;
@@ -487,11 +497,12 @@ cmd_status() {
     local phase
     case "$st" in
         absent) phase=absent ;;
-        stopped) if [ "$queue" = queued ]; then phase=queued; else phase=stopped; fi ;;
+        stopped|suspended|paused) if [ "$queue" = queued ]; then phase=queued; else phase=stopped; fi ;;
         running)
             if [ "$setup" = running ]; then phase=setup
             elif [ "$setup" = failed ]; then phase=error
             elif [ "$health" = 1 ] && [ "${m_up:-1}" = 1 ]; then phase=ready
+                idle_pause_once
             else phase=loading; fi ;;
         stopping) phase=stopping ;;
         error|failed) phase=error ;;
@@ -534,14 +545,14 @@ cmd_logs() {
         if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
             instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | tail -n "$n"
         else
-            instabox exec "$BOX_NAME" --timeout 20 -- "journalctl -u $SERVICE -n $n --no-pager -o cat" 2>/dev/null
+            instabox exec "$BOX_NAME" --timeout 20 -- "if [ -d /run/systemd/system ]; then journalctl -u $SERVICE -n $n --no-pager -o cat; else tail -n $n ~/.jadebox/logs/$SERVICE.log; fi" 2>/dev/null
         fi
         return
     fi
     if [ -n "$job" ] && [ "$(state_get phase)" = setup ]; then
         instabox jobs logs "$BOX_NAME" "$job" -f
     else
-        instabox ssh "$BOX_NAME" -- "journalctl -u $SERVICE -n 200 -f --no-pager"
+        instabox ssh "$BOX_NAME" -- "if [ -d /run/systemd/system ]; then journalctl -u $SERVICE -n 200 -f --no-pager; else tail -n 200 -F ~/.jadebox/logs/$SERVICE.log; fi"
     fi
 }
 
@@ -584,6 +595,10 @@ for s in jade strata-instabox jadebox-idle-stop.timer; do
     sec "journal $s"; journalctl -u "$s" -n 150 --no-pager -o short-iso 2>&1
 done
 sec idle stop; journalctl -t jadebox -n 20 --no-pager -o short-iso 2>&1
+if [ -x /usr/local/lib/jadebox/services.sh ]; then
+    sec services; sudo /usr/local/lib/jadebox/services.sh status
+    for f in ~/.jadebox/logs/*.log; do [ -f "$f" ] && { sec "$f"; tail -n 150 "$f"; }; done
+fi
 sec health; curl -sS -m 5 "http://127.0.0.1:$PORT/health"; echo; curl -sS -m 5 "http://127.0.0.1:$PORT/v1/models"; echo
 sec tailscale; tailscale status --self --peers=false 2>&1; tailscale serve status 2>&1
 if [ -x ~/.local/bin/strata ]; then
