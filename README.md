@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/brand/jadebox-mark.png">
+    <img src="design/brand/jadebox-mark-light.png" width="140" alt="jadebox">
+  </picture>
+</p>
+
 # instabox-llm
 
 **Your own OpenAI-compatible API on demand.** Spin up Qwen4-35B-A3B on a cloud RTX 5090 in one click, reach it

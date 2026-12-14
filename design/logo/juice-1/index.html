@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>jadebox — Logo Presentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --slab-dark: #080909;
+      --slab-light: #ffffff;
+      --ink-light: #f7f7f7;
+      --ink-dark: #090909;
+      --ink-muted: #888888;
+      --ink-copy: #999999;
+      --ink-social: #333333;
+      --pill-bg: #ffffff;
+      --pill-ink: #080808;
+      --btn-border: #e2e2e2;
+      --btn-ink: #111111;
+      --emerald: #15b256;
+      --deep-green: #007737;
+      --jade: #00a868;
+      --forest: #004a2b;
+      --mint: #18df86;
+      --green: #10c977;
+      --dark-green: #003b21;
+      --col-width: 1040px;
+      --slab-radius: 40px;
+      --ease-out-firm: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--slab-light);
+      color: var(--ink-dark);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      overflow-x: hidden;
+      background-color: var(--slab-light);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      background: none;
+    }
+
+    /* Slab Stack System */
+    .slab {
+      position: relative;
+      width: 100%;
+      border-bottom-left-radius: var(--slab-radius);
+      border-bottom-right-radius: var(--slab-radius);
+      overflow: hidden;
+    }
+
+    .slab--dark {
+      background-color: var(--slab-dark);
+      color: var(--ink-light);
+    }
+
+    .slab--light {
+      background-color: var(--slab-light);
+      color: var(--ink-dark);
+    }
+
+    .slab--overlap {
+      margin-bottom: calc(var(--slab-radius) * -1);
+    }
+
+    .slab--under {
+      padding-top: var(--slab-radius);
+    }
+
+    .col {
+      width: 100%;
+      max-width: calc(var(--col-width) + 64px);
+      margin: 0 auto;
+      padding-left: 32px;
+      padding-right: 32px;
+    }
+
+    /* Navigation */
+    .nav {
+      position: relative;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 12% 0;
+      opacity: 0;
+      transition: opacity 300ms ease-out;
+    }
+
+    .nav.is-visible {
+      opacity: 1;
+    }
+
+    .nav__pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background-color: var(--pill-bg);
+      color: var(--pill-ink);
+      border-radius: 24px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      transition: background-color 150ms ease, transform 150ms ease;
+    }
+
+    .nav__pill:hover {
+      background-color: #ececec;
+    }
+
+    .nav__pill:hover .pill-label {
+      transform: translateX(1px);
+    }
+
+    .nav__pill:active {
+      transform: translateY(1px);
+    }
+
+    .pill-label {
+      display: inline-block;
+      transition: transform 150ms ease;
+    }
+
+    .nav__badge {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      background-color: #080909;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .nav__center {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-light);
+      letter-spacing: -0.01em;
+    }
+
+    /* 1. Hero Slab */
+    .slab--hero {
+      z-index: 6;
+      min-height: 712px;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 40px;
+    }
+
+    .hero__bloom {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(
+        180deg,
+        #080909 0%,
+        #080909 42%,
+        #064732 68%,
+        #16684b 83%,
+        #2f6492 94%,
+        rgba(255, 255, 255, 0.92) 100%
+      );
+      opacity: 0;
+      transition: opacity 900ms var(--ease-out-firm);
+    }
+
+    .hero__bloom.is-visible {
+      opacity: 1;
+    }
+
+    .hero__grid {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(238, 238, 238, 0.13) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(238, 238, 238, 0.13) 1px, transparent 1px);
+      background-size: 96px 96px;
+      mask-image: linear-gradient(180deg, transparent 25%, rgba(0, 0, 0, 0.7) 65%, #000 100%);
+      -webkit-mask-image: linear-gradient(180deg, transparent 25%, rgba(0, 0, 0, 0.7) 65%, #000 100%);
+    }
+
+    .hero__content {
+      position: relative;
+      z-index: 2;
+      padding-top: 184px;
+    }
+
+    .hero__title-mask {
+      overflow: hidden;
+      padding-bottom: 4px;
+    }
+
+    .hero__title {
+      font-size: 36px;
+      line-height: 40px;
+      font-weight: 600;
+      letter-spacing: -1.5px;
+      color: var(--ink-light);
+      transform: translateY(24px);
+      opacity: 0;
+      transition: transform 600ms var(--ease-out-firm), opacity 600ms var(--ease-out-firm);
+    }
+
+    .hero__title.is-visible {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    .hero__body {
+      margin-top: 20px;
+      max-width: 510px;
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-light);
+      opacity: 0;
+      transition: opacity 400ms ease-out;
+    }
+
+    .hero__body.is-visible {
+      opacity: 0.92;
+    }
+
+    /* Section Headings */
+    .section-heading {
+      font-size: 35px;
+      line-height: 40px;
+      font-weight: 600;
+      letter-spacing: -1.5px;
+    }
+
+    /* 2. Symbol Slab */
+    .slab--symbol {
+      z-index: 5;
+      min-height: 860px;
+      padding-bottom: 80px;
+    }
+
+    .symbol__inner {
+      padding-top: 80px;
+    }
+
+    .symbol__stage {
+      margin: 80px auto 0;
+      max-width: 500px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .symbol__mark-wrap {
+      position: relative;
+      width: 300px;
+      height: 300px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .symbol__glow {
+      position: absolute;
+      width: 240px;
+      height: 240px;
+      left: 16px;
+      bottom: 12px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle at 40% 60%,
+        rgba(24, 223, 134, 0.36) 0%,
+        rgba(16, 201, 119, 0.16) 42%,
+        rgba(0, 168, 104, 0) 74%
+      );
+      filter: blur(22px);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 500ms ease-out 450ms;
+    }
+
+    .symbol__stage.is-open .symbol__glow {
+      opacity: 1;
+    }
+
+    .symbol__svg {
+      position: relative;
+      z-index: 2;
+      width: 300px;
+      height: 300px;
+      overflow: visible;
+    }
+
+    /* Signature opening stroke animation */
+    .jb-stroke {
+      transition: transform 900ms var(--ease-out-firm);
+    }
+
+    .symbol__stage:not(.is-open) .jb-lid {
+      transform: translate(-11px, 7px);
+    }
+
+    .symbol__stage:not(.is-open) .jb-base {
+      transform: translate(5px, -3px);
+    }
+
+    .symbol__stage:not(.is-open) .jb-core-glow {
+      opacity: 0;
+      transform: scale(0.7);
+      transform-origin: 128px 176px;
+    }
+
+    .jb-core-glow {
+      transition: opacity 550ms ease-out 420ms, transform 700ms var(--ease-out-firm) 350ms;
+      transform-origin: 128px 176px;
+    }
+
+    .symbol__hint {
+      margin-top: 36px;
+      font-size: 12px;
+      color: rgba(247, 247, 247, 0.38);
+      letter-spacing: 0.01em;
+      user-select: none;
+      transition: color 180ms ease;
+    }
+
+    .symbol__mark-wrap:hover + .symbol__hint {
+      color: rgba(24, 223, 134, 0.78);
+    }
+
+    /* 3. Wordmark Slab */
+    .slab--wordmark {
+      z-index: 4;
+      min-height: 750px;
+      padding-bottom: 80px;
+      border-bottom: 1px solid #f0f0f0;
+    }
+
+    .wordmark__inner {
+      padding-top: 150px;
+    }
+
+    .wordmark__stage {
+      margin: 120px auto 0;
+      max-width: 650px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .lockup {
+      display: inline-flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    .lockup__mark {
+      width: 52px;
+      height: 52px;
+      margin-top: 10px;
+      flex-shrink: 0;
+      transform: translateX(-12px);
+      opacity: 0;
+      transition: transform 600ms var(--ease-out-firm), opacity 600ms var(--ease-out-firm);
+    }
+
+    .wordmark__stage.is-visible .lockup__mark {
+      transform: translateX(0);
+      opacity: 1;
+    }
+
+    .lockup__word {
+      font-size: 70px;
+      line-height: 70px;
+      font-weight: 400;
+      letter-spacing: -4px;
+      background: linear-gradient(90deg, #18df86 0%, #12b769 38%, #008c49 85%, #003b21 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      clip-path: inset(0 100% 0 0);
+      transition: clip-path 700ms var(--ease-out-firm) 120ms;
+      padding-right: 4px;
+    }
+
+    .wordmark__stage.is-visible .lockup__word {
+      clip-path: inset(0 0 0 0);
+    }
+
+    /* 4. Applications Slab */
+    .slab--apps {
+      z-index: 3;
+      min-height: 1025px;
+      padding-bottom: 80px;
+    }
+
+    .apps__inner {
+      padding-top: 110px;
+    }
+
+    .apps__body {
+      margin-top: 30px;
+      max-width: 465px;
+      font-size: 13px;
+      line-height: 19px;
+      font-weight: 400;
+      color: var(--ink-dark);
+    }
+
+    .apps__demos {
+      margin-top: 110px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 70px;
+      flex-wrap: wrap;
+    }
+
+    /* macOS Menu Bar */
+    .menubar {
+      width: 420px;
+      height: 34px;
+      background-color: rgba(11, 11, 13, 0.84);
+      border-radius: 9px;
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 500ms var(--ease-out-firm), transform 500ms var(--ease-out-firm);
+    }
+
+    .apps__demos.is-visible .menubar {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .menubar__left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .menubar__tile {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      background: linear-gradient(135deg, #17d984 0%, #12b769 36%, #008c49 72%, #003b21 100%);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .menubar__status {
+      height: 21px;
+      background-color: rgba(255, 255, 255, 0.08);
+      border-radius: 5px;
+      padding: 0 9px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 8.5px;
+      line-height: 1;
+      color: #eeeeee;
+    }
+
+    .menubar__dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background-color: #34d399;
+      flex-shrink: 0;
+    }
+
+    .menubar__active {
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .menubar__meta {
+      font-weight: 400;
+      color: #eeeeee;
+      opacity: 0.88;
+    }
+
+    .menubar__right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-right: 6px;
+      color: #eeeeee;
+    }
+
+    .menubar__icon {
+      width: 13px;
+      height: 13px;
+      display: block;
+    }
+
+    /* macOS Dock */
+    .dock {
+      width: 368px;
+      background-color: rgba(244, 244, 244, 0.85);
+      border: 1px solid #dddddd;
+      border-radius: 22px;
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity 500ms var(--ease-out-firm) 150ms, transform 500ms var(--ease-out-firm) 150ms;
+    }
+
+    .apps__demos.is-visible .dock {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .dock__item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dock__tile {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 160ms var(--ease-out-firm);
+    }
+
+    .dock__item:hover .dock__tile {
+      transform: scale(1.04);
+    }
+
+    .dock__tile--jadebox {
+      background: linear-gradient(135deg, #17d984 0%, #12b769 36%, #008c49 74%, #003b21 100%);
+    }
+
+    .dock__tile--placeholder {
+      background-color: #dddddd;
+    }
+
+    .dock__tile--instabox {
+      background-color: #000000;
+    }
+
+    .dock__label {
+      font-size: 10px;
+      line-height: 12px;
+      font-weight: 400;
+      color: var(--ink-dark);
+    }
+
+    /* 5. Meaning Slab */
+    .slab--meaning {
+      z-index: 2;
+      min-height: 736px;
+      padding-bottom: 80px;
+    }
+
+    .meaning__inner {
+      padding-top: 140px;
+    }
+
+    .meaning__fade {
+      opacity: 0;
+      transition: opacity 400ms ease-out;
+    }
+
+    .meaning__fade.is-visible {
+      opacity: 1;
+    }
+
+    .meaning__lead {
+      margin-top: 24px;
+      max-width: 530px;
+      font-size: 20px;
+      line-height: 26px;
+      font-weight: 400;
+      color: var(--ink-light);
+    }
+
+    .meaning__body {
+      margin-top: 18px;
+      max-width: 500px;
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 400;
+      color: rgba(247, 247, 247, 0.82);
+    }
+
+    /* 6. Footer Slab */
+    .slab--footer {
+      z-index: 1;
+      min-height: 318px;
+      border-radius: 0;
+      padding-bottom: 40px;
+    }
+
+    .footer__inner {
+      padding-top: 44px;
+    }
+
+    .footer__row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 12px;
+      line-height: 23px;
+      font-weight: 400;
+    }
+
+    .footer__muted {
+      color: var(--ink-muted);
+    }
+
+    .footer__links {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .footer__link {
+      position: relative;
+      color: var(--ink-dark);
+      padding-bottom: 2px;
+    }
+
+    .footer__link::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 100%;
+      height: 1px;
+      background-color: var(--ink-dark);
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 180ms ease-out;
+    }
+
+    .footer__link:hover::after {
+      transform: scaleX(1);
+    }
+
+    .footer__copy {
+      margin-top: 30px;
+      font-size: 11px;
+      line-height: 16px;
+      color: var(--ink-copy);
+    }
+
+    .footer__bottom {
+      margin-top: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .footer__socials {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--ink-social);
+    }
+
+    .footer__social {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      color: var(--ink-social);
+      transition: opacity 150ms ease;
+    }
+
+    .footer__social:hover {
+      opacity: 0.65;
+    }
+
+    .request-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #ffffff;
+      color: var(--btn-ink);
+      border: 1px solid var(--btn-border);
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1;
+      transition: background-color 150ms ease, transform 150ms ease;
+    }
+
+    .request-btn:hover {
+      background-color: #f7f7f7;
+    }
+
+    .request-btn:hover .pill-label {
+      transform: translateX(1px);
+    }
+
+    .request-btn:active {
+      transform: translateY(1px);
+    }
+
+    .kit-toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(12px);
+      background-color: #080909;
+      color: #f7f7f7;
+      border: 1px solid rgba(24, 223, 134, 0.35);
+      border-radius: 24px;
+      padding: 9px 16px;
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 100;
+      transition: opacity 220ms ease, transform 220ms var(--ease-out-firm);
+    }
+
+    .kit-toast.is-shown {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Responsive */
+    @media (max-width: 700px) {
+      :root {
+        --slab-radius: 28px;
+      }
+
+      .col {
+        padding-left: 24px;
+        padding-right: 24px;
+      }
+
+      .nav {
+        padding: 16px 18px 0;
+      }
+
+      .nav__pill {
+        font-size: 11px;
+        padding: 6px 10px;
+      }
+
+      .nav__center {
+        font-size: 12px;
+      }
+
+      .slab--hero {
+        min-height: 560px;
+      }
+
+      .hero__content {
+        padding-top: 140px;
+      }
+
+      .hero__title,
+      .section-heading {
+        font-size: 29px;
+        line-height: 34px;
+        letter-spacing: -1px;
+      }
+
+      .slab--symbol,
+      .slab--wordmark,
+      .slab--apps,
+      .slab--meaning {
+        min-height: auto;
+        padding-bottom: 64px;
+      }
+
+      .symbol__inner,
+      .wordmark__inner,
+      .apps__inner,
+      .meaning__inner {
+        padding-top: 72px;
+      }
+
+      .symbol__mark-wrap,
+      .symbol__svg {
+        width: 240px;
+        height: 240px;
+      }
+
+      .wordmark__stage {
+        margin-top: 64px;
+      }
+
+      .lockup__mark {
+        width: 36px;
+        height: 36px;
+        margin-top: 4px;
+      }
+
+      .lockup__word {
+        font-size: 42px;
+        line-height: 44px;
+        letter-spacing: -2.4px;
+      }
+
+      .apps__demos {
+        margin-top: 60px;
+        flex-direction: column;
+        gap: 36px;
+      }
+
+      .menubar {
+        width: 280px;
+      }
+
+      .menubar__meta {
+        display: none;
+      }
+
+      .dock {
+        width: 300px;
+        gap: 8px;
+        padding: 10px;
+      }
+
+      .dock__tile {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+      }
+
+      .meaning__lead {
+        font-size: 18px;
+        line-height: 24px;
+      }
+
+      .footer__row {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .footer__bottom {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      .request-btn {
+        width: 100%;
+      }
+    }
+
+    /* Reduced Motion */
+    @media (prefers-reduced-motion: reduce) {
+      .hero__title,
+      .hero__body,
+      .nav,
+      .lockup__mark,
+      .lockup__word,
+      .menubar,
+      .dock,
+      .meaning__fade,
+      .jb-stroke,
+      .jb-core-glow {
+        transition: none !important;
+        transform: none !important;
+        clip-path: none !important;
+        opacity: 1 !important;
+      }
+
+      .hero__bloom,
+      .symbol__glow {
+        transition: opacity 300ms ease !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 1. HERO SLAB -->
+  <header class="slab slab--dark slab--hero slab--overlap">
+    <div class="hero__bloom" id="heroBloom" aria-hidden="true"></div>
+    <div class="hero__grid" aria-hidden="true"></div>
+
+    <nav class="nav" id="heroNav" aria-label="Primary">
+      <a href="#footer" class="nav__pill">
+        <span class="nav__badge" aria-hidden="true">
+          <svg width="11" height="12" viewBox="0 0 14 21" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M0 0H14V7H7L0 0Z" fill="#ffffff"/>
+            <path d="M0 7H7L14 14H0V7Z" fill="#ffffff"/>
+            <path d="M0 14H7V21L0 14Z" fill="#ffffff"/>
+          </svg>
+        </span>
+        <span class="pill-label">Powered by Instabox</span>
+      </a>
+
+      <span class="nav__center">Logo</span>
+
+      <a href="#footer" class="nav__pill">
+        <span class="pill-label">Request Logo Kit</span>
+      </a>
+    </nav>
+
+    <div class="col hero__content">
+      <div class="hero__title-mask">
+        <h1 class="hero__title" id="heroTitle">A logo for Jadebox</h1>
+      </div>
+      <p class="hero__body" id="heroBody">
+        An open-source tool that opens an instabox cloud GPU box and runs a Qwen4 AI model inside it — giving you your own OpenAI-compatible API on demand.
+      </p>
+    </div>
+  </header>
+
+  <main>
+    <!-- 2. SYMBOL SLAB -->
+    <section class="slab slab--dark slab--symbol slab--under slab--overlap" id="symbol">
+      <div class="col symbol__inner">
+        <h2 class="section-heading">Symbol, full bleed</h2>
+
+        <div class="symbol__stage" id="symbolStage">
+          <div class="symbol__mark-wrap" id="symbolToggle" role="button" tabindex="0" aria-label="Toggle jadebox opening animation">
+            <div class="symbol__glow" aria-hidden="true"></div>
+
+            <!-- Jadebox Symbol: Instabox diagonal tapered strokes parting open to reveal a luminous jade core -->
+            <svg class="symbol__svg" viewBox="0 0 300 300" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="jadebox logo mark: diagonal tapered strokes parting open to reveal a shining jade light">
+              <defs>
+                <!-- Emerald to forest gradient across the strokes -->
+                <linearGradient id="jbGradMain" x1="48" y1="248" x2="256" y2="54" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#18df86"/>
+                  <stop offset="28%" stop-color="#15b256"/>
+                  <stop offset="62%" stop-color="#00a868"/>
+                  <stop offset="86%" stop-color="#007737"/>
+                  <stop offset="100%" stop-color="#004a2b"/>
+                </linearGradient>
+                <!-- Brighter mint-emerald gradient for the inner shining strokes -->
+                <linearGradient id="jbGradCore" x1="68" y1="224" x2="230" y2="86" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#18df86"/>
+                  <stop offset="45%" stop-color="#10c977"/>
+                  <stop offset="100%" stop-color="#007737"/>
+                </linearGradient>
+                <!-- Radial jade light shining from inside the opening -->
+                <radialGradient id="jbLight" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(122 178) rotate(-30) scale(92 48)">
+                  <stop offset="0%" stop-color="#18df86" stop-opacity="0.95"/>
+                  <stop offset="45%" stop-color="#10c977" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="#004a2b" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+
+              <!-- Shining jade compute light inside the parted box -->
+              <ellipse class="jb-core-glow" cx="122" cy="178" rx="76" ry="38" transform="rotate(-30 122 178)" fill="url(#jbLight)"/>
+
+              <!-- Upper-left / Lid strokes (parting upward-left as the box opens) -->
+              <g class="jb-stroke jb-lid">
+                <!-- Stroke 1 (topmost) -->
+                <path d="M52 108 C45 112 43 121 47 128 C51 134 59 136 66 132 L182 54 L52 108 Z" fill="url(#jbGradMain)"/>
+                <!-- Stroke 2 -->
+                <path d="M74 128 C67 132 65 141 69 148 C73 154 81 156 88 152 L212 72 L74 128 Z" fill="url(#jbGradMain)"/>
+                <!-- Stroke 3 -->
+                <path d="M98 148 C91 152 89 161 93 168 C97 174 105 176 112 172 L242 92 L98 148 Z" fill="url(#jbGradCore)"/>
+              </g>
+
+              <!-- Lower-right / Base strokes (grounded, holding the glowing jade core) -->
+              <g class="jb-stroke jb-base">
+                <!-- Stroke 4 (inner jade edge) -->
+                <path d="M126 174 C118 179 116 189 121 196 C125 203 135 205 143 200 L264 122 L126 174 Z" fill="url(#jbGradCore)"/>
+                <!-- Stroke 5 -->
+                <path d="M126 202 C118 207 116 217 121 224 C125 231 135 233 143 228 L264 150 L126 202 Z" fill="url(#jbGradMain)"/>
+                <!-- Stroke 6 -->
+                <path d="M126 230 C118 235 116 245 121 252 C125 259 135 261 143 256 L264 178 L126 230 Z" fill="url(#jbGradMain)"/>
+                <!-- Stroke 7 (bottommost) -->
+                <path d="M126 258 C118 263 116 273 121 280 C125 287 135 289 143 284 L264 206 L126 258 Z" fill="url(#jbGradMain)"/>
+
+                <!-- Left-face thin ribs echoing instabox's isometric structure -->
+                <path d="M44 164 C41 166 40 170 42 173 C44 176 48 177 51 175 L94 148 L44 164 Z" fill="#10c977" fill-opacity="0.72"/>
+                <path d="M44 196 C41 198 40 202 42 205 C44 208 48 209 51 207 L110 171 L44 196 Z" fill="#18df86" fill-opacity="0.88"/>
+                <path d="M62 224 C59 226 58 230 60 233 C62 236 66 237 69 235 L112 208 L62 224 Z" fill="#15b256" fill-opacity="0.8"/>
+                <path d="M84 246 C81 248 80 252 82 255 C84 258 88 259 91 257 L114 242 L84 246 Z" fill="#00a868" fill-opacity="0.7"/>
+              </g>
+            </svg>
+          </div>
+          <span class="symbol__hint">Click mark to replay opening</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. WORDMARK SLAB -->
+    <section class="slab slab--light slab--wordmark slab--under slab--overlap" id="wordmark">
+      <div class="col wordmark__inner">
+        <h2 class="section-heading">Builds on instabox</h2>
+
+        <div class="wordmark__stage" id="wordmarkStage">
+          <div class="lockup">
+            <!-- 52px solid #090909 silhouette mark -->
+            <svg class="lockup__mark" viewBox="0 0 300 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M52 108 C45 112 43 121 47 128 C51 134 59 136 66 132 L182 54 L52 108 Z" fill="#090909"/>
+              <path d="M74 128 C67 132 65 141 69 148 C73 154 81 156 88 152 L212 72 L74 128 Z" fill="#090909"/>
+              <path d="M98 148 C91 152 89 161 93 168 C97 174 105 176 112 172 L242 92 L98 148 Z" fill="#090909"/>
+              <path d="M126 174 C118 179 116 189 121 196 C125 203 135 205 143 200 L264 122 L126 174 Z" fill="#090909"/>
+              <path d="M126 202 C118 207 116 217 121 224 C125 231 135 233 143 228 L264 150 L126 202 Z" fill="#090909"/>
+              <path d="M126 230 C118 235 116 245 121 252 C125 259 135 261 143 256 L264 178 L126 230 Z" fill="#090909"/>
+              <path d="M126 258 C118 263 116 273 121 280 C125 287 135 289 143 284 L264 206 L126 258 Z" fill="#090909"/>
+              <path d="M44 164 C41 166 40 170 42 173 C44 176 48 177 51 175 L94 148 L44 164 Z" fill="#090909" fill-opacity="0.72"/>
+              <path d="M44 196 C41 198 40 202 42 205 C44 208 48 209 51 207 L110 171 L44 196 Z" fill="#090909" fill-opacity="0.85"/>
+              <path d="M62 224 C59 226 58 230 60 233 C62 236 66 237 69 235 L112 208 L62 224 Z" fill="#090909" fill-opacity="0.75"/>
+              <path d="M84 246 C81 248 80 252 82 255 C84 258 88 259 91 257 L114 242 L84 246 Z" fill="#090909" fill-opacity="0.65"/>
+            </svg>
+            <span class="lockup__word">jadebox</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. APPLICATIONS SLAB -->
+    <section class="slab slab--light slab--apps slab--under slab--overlap" id="applications">
+      <div class="col apps__inner">
+        <h2 class="section-heading">Designed for real use</h2>
+        <p class="apps__body">
+          Jadebox boots a <em>Qwen4</em> model inside an instabox GPU box and exposes it as your own OpenAI-compatible endpoint. The mark has to read in a menu bar, a dock, and a terminal.
+        </p>
+
+        <div class="apps__demos" id="appsDemos">
+          <!-- macOS Menu Bar -->
+          <div class="menubar" role="region" aria-label="macOS menu bar preview">
+            <div class="menubar__left">
+              <div class="menubar__tile" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 300 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M52 108 C45 112 43 121 47 128 C51 134 59 136 66 132 L182 54 L52 108 Z" fill="#f7f7f7"/>
+                  <path d="M74 128 C67 132 65 141 69 148 C73 154 81 156 88 152 L212 72 L74 128 Z" fill="#f7f7f7"/>
+                  <path d="M98 148 C91 152 89 161 93 168 C97 174 105 176 112 172 L242 92 L98 148 Z" fill="#f7f7f7"/>
+                  <path d="M126 174 C118 179 116 189 121 196 C125 203 135 205 143 200 L264 122 L126 174 Z" fill="#f7f7f7"/>
+                  <path d="M126 202 C118 207 116 217 121 224 C125 231 135 233 143 228 L264 150 L126 202 Z" fill="#f7f7f7"/>
+                  <path d="M126 230 C118 235 116 245 121 252 C125 259 135 261 143 256 L264 178 L126 230 Z" fill="#f7f7f7"/>
+                  <path d="M126 258 C118 263 116 273 121 280 C125 287 135 289 143 284 L264 206 L126 258 Z" fill="#f7f7f7"/>
+                </svg>
+              </div>
+              <div class="menubar__status">
+                <span class="menubar__dot" aria-hidden="true"></span>
+                <span class="menubar__active">Active</span>
+                <span class="menubar__meta">12.5 GB &middot; 9 min</span>
+              </div>
+            </div>
+
+            <div class="menubar__right" aria-hidden="true">
+              <!-- Wi-Fi -->
+              <svg class="menubar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <circle cx="12" cy="19.5" r="0.8" fill="currentColor" stroke="none"/>
+              </svg>
+              <!-- Battery -->
+              <svg class="menubar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="7" width="17" height="10" rx="2"/>
+                <line x1="22" y1="10" x2="22" y2="14"/>
+              </svg>
+              <!-- Search -->
+              <svg class="menubar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7"/>
+                <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- macOS Dock -->
+          <div class="dock" role="region" aria-label="macOS app dock preview">
+            <div class="dock__item">
+              <div class="dock__tile dock__tile--jadebox">
+                <svg width="42" height="42" viewBox="0 0 300 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M52 108 C45 112 43 121 47 128 C51 134 59 136 66 132 L182 54 L52 108 Z" fill="#ffffff"/>
+                  <path d="M74 128 C67 132 65 141 69 148 C73 154 81 156 88 152 L212 72 L74 128 Z" fill="#ffffff"/>
+                  <path d="M98 148 C91 152 89 161 93 168 C97 174 105 176 112 172 L242 92 L98 148 Z" fill="#ffffff"/>
+                  <path d="M126 174 C118 179 116 189 121 196 C125 203 135 205 143 200 L264 122 L126 174 Z" fill="#ffffff"/>
+                  <path d="M126 202 C118 207 116 217 121 224 C125 231 135 233 143 228 L264 150 L126 202 Z" fill="#ffffff"/>
+                  <path d="M126 230 C118 235 116 245 121 252 C125 259 135 261 143 256 L264 178 L126 230 Z" fill="#ffffff"/>
+                  <path d="M126 258 C118 263 116 273 121 280 C125 287 135 289 143 284 L264 206 L126 258 Z" fill="#ffffff"/>
+                </svg>
+              </div>
+              <span class="dock__label">Jadebox</span>
+            </div>
+
+            <div class="dock__item">
+              <div class="dock__tile dock__tile--placeholder"></div>
+              <span class="dock__label">Terminal</span>
+            </div>
+
+            <div class="dock__item">
+              <div class="dock__tile dock__tile--placeholder"></div>
+              <span class="dock__label">Editor</span>
+            </div>
+
+            <div class="dock__item">
+              <div class="dock__tile dock__tile--instabox">
+                <!-- Instabox closed-box mark -->
+                <svg width="42" height="42" viewBox="0 0 300 300" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M56 106 C49 110 47 119 51 125 C55 131 63 133 70 129 L172 58 L56 106 Z" fill="#ffffff"/>
+                  <path d="M84 124 C77 128 75 137 79 143 C83 149 91 151 98 147 L200 76 L84 124 Z" fill="#ffffff"/>
+                  <path d="M112 142 C105 146 103 155 107 161 C111 167 119 169 126 165 L228 94 L112 142 Z" fill="#ffffff"/>
+                  <path d="M138 164 C131 168 129 177 133 183 C137 189 145 191 152 187 L254 116 L138 164 Z" fill="#ffffff"/>
+                  <path d="M138 192 C131 196 129 205 133 211 C137 217 145 219 152 215 L254 144 L138 192 Z" fill="#ffffff"/>
+                  <path d="M138 220 C131 224 129 233 133 239 C137 245 145 247 152 243 L254 172 L138 220 Z" fill="#ffffff"/>
+                  <path d="M138 248 C131 252 129 261 133 267 C137 273 145 275 152 271 L254 200 L138 248 Z" fill="#ffffff"/>
+                </svg>
+              </div>
+              <span class="dock__label">Instabox</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. MEANING SLAB -->
+    <section class="slab slab--dark slab--meaning slab--under slab--overlap" id="meaning">
+      <div class="col meaning__inner">
+        <div class="meaning__fade" id="meaningContent">
+          <h2 class="section-heading">The mark, explained</h2>
+          <p class="meaning__lead">
+            The logo is the instabox mark opening. The strokes split apart and a jade light appears inside the box.
+          </p>
+          <p class="meaning__body">
+            Jade is the colour of the model running. What was a closed cloud box becomes a live endpoint you own. The gradient runs from emerald to forest, with a soft mint glow at the bottom-left corner — the moment the box opens.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 6. FOOTER SLAB -->
+  <footer class="slab slab--light slab--footer slab--under" id="footer">
+    <div class="col footer__inner">
+      <div class="footer__row">
+        <span class="footer__muted">Powered by Instabox</span>
+
+        <div class="footer__links">
+          <a href="#footer" class="footer__link" data-kit-trigger>Request Logo Kit</a>
+          <a href="#symbol" class="footer__link">Symbol</a>
+          <a href="#wordmark" class="footer__link">Wordmark</a>
+        </div>
+
+        <span class="footer__muted">Open Source</span>
+      </div>
+
+      <p class="footer__copy">&copy; 2026 jadebox. Powered by Instabox. All rights reserved.</p>
+
+      <div class="footer__bottom">
+        <div class="footer__socials" aria-label="Social links">
+          <a href="#footer" class="footer__social" aria-label="X">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="4" x2="20" y2="20"/>
+              <line x1="20" y1="4" x2="4" y2="20"/>
+            </svg>
+          </a>
+          <a href="#footer" class="footer__social" aria-label="GitHub">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 19c-4.5 1.5-4.5-2.5-6-3m12 6v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/>
+            </svg>
+          </a>
+          <a href="#footer" class="footer__social" aria-label="LinkedIn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <line x1="8" y1="11" x2="8" y2="16"/>
+              <circle cx="8" cy="8" r="0.5" fill="currentColor"/>
+              <path d="M12 16v-5"/>
+              <path d="M12 13a2.5 2.5 0 0 1 5 0v3"/>
+            </svg>
+          </a>
+        </div>
+
+        <button type="button" class="request-btn" data-kit-trigger>
+          <span class="pill-label">Request Logo Kit</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <div class="kit-toast" id="kitToast" role="status" aria-live="polite">
+    Logo kit request noted — SVG, PNG &amp; macOS iconset ready.
+  </div>
+
+  <script>
+    (function () {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Hero entrance sequence
+      const heroBloom = document.getElementById('heroBloom');
+      const heroTitle = document.getElementById('heroTitle');
+      const heroBody = document.getElementById('heroBody');
+      const heroNav = document.getElementById('heroNav');
+
+      if (reduced) {
+        heroBloom.classList.add('is-visible');
+        heroTitle.classList.add('is-visible');
+        heroBody.classList.add('is-visible');
+        heroNav.classList.add('is-visible');
+      } else {
+        requestAnimationFrame(() => {
+          heroBloom.classList.add('is-visible');
+          setTimeout(() => heroTitle.classList.add('is-visible'), 200);
+          setTimeout(() => heroBody.classList.add('is-visible'), 350);
+          setTimeout(() => heroNav.classList.add('is-visible'), 500);
+        });
+      }
+
+      // Scroll-triggered reveals
+      const symbolStage = document.getElementById('symbolStage');
+      const wordmarkStage = document.getElementById('wordmarkStage');
+      const appsDemos = document.getElementById('appsDemos');
+      const meaningContent = document.getElementById('meaningContent');
+
+      if (reduced || !('IntersectionObserver' in window)) {
+        symbolStage.classList.add('is-open');
+        wordmarkStage.classList.add('is-visible');
+        appsDemos.classList.add('is-visible');
+        meaningContent.classList.add('is-visible');
+      } else {
+        const io = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              if (entry.target === symbolStage) {
+                symbolStage.classList.add('is-open');
+              } else {
+                entry.target.classList.add('is-visible');
+              }
+              io.unobserve(entry.target);
+            });
+          },
+          { threshold: 0.25 }
+        );
+
+        io.observe(symbolStage);
+        io.observe(wordmarkStage);
+        io.observe(appsDemos);
+        io.observe(meaningContent);
+      }
+
+      // Interactive replay on the symbol mark
+      const symbolToggle = document.getElementById('symbolToggle');
+      function replaySymbol() {
+        if (reduced) return;
+        symbolStage.classList.remove('is-open');
+        void symbolStage.offsetWidth;
+        setTimeout(() => symbolStage.classList.add('is-open'), 180);
+      }
+
+      symbolToggle.addEventListener('click', replaySymbol);
+      symbolToggle.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          replaySymbol();
+        }
+      });
+
+      // Request Logo Kit feedback
+      const toast = document.getElementById('kitToast');
+      let toastTimer;
+      document.querySelectorAll('[data-kit-trigger]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          toast.classList.add('is-shown');
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => toast.classList.remove('is-shown'), 2800);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

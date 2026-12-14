@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" fill="none">
+  <defs>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#6adb82" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#34c769" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#6adb82" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#d8fce2"/><stop offset="100%" stop-color="#6adb82"/></linearGradient>
+    <linearGradient id="left" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#6adb82"/><stop offset="100%" stop-color="#22a556"/></linearGradient>
+    <linearGradient id="right" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#34c769"/><stop offset="100%" stop-color="#147a3c"/></linearGradient>
+  </defs>
+    <g fill="#000000">
+      <path d="M40.5 103.5 L66 88.5 L37.5 98.5 A3 3 0 1 0 40.5 103.5 Z"/>
+      <path d="M40.5 125.5 L84 100 L37.5 120.5 A3 3 0 1 0 40.5 125.5 Z"/>
+      <path d="M40.5 147.5 L100 112.5 L37.5 142.5 A3 3 0 1 0 40.5 147.5 Z"/>
+      <path d="M40.5 169.5 L106 131 L37.5 164.5 A3 3 0 1 0 40.5 169.5 Z"/>
+      <path d="M59.5 180.5 L106 153 L56.5 175.5 A3 3 0 1 0 59.5 180.5 Z"/>
+      <path d="M78.5 191.5 L106 175 L75.5 186.5 A3 3 0 1 0 78.5 191.5 Z"/>
+    </g>
+    <g fill="#000000" transform="translate(-7 -11)">
+      <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z"/>
+      <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z"/>
+      <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z"/>
+      <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z"/>
+    </g>
+  <polygon points="118,86 140,99 118,112 96,99" fill="url(#top)"/>
+  <polygon points="96,99 118,112 118,138 96,125" fill="url(#left)"/>
+  <polygon points="140,99 118,112 118,138 140,125" fill="url(#right)"/>
+  <polygon points="118,92 131,99.5 118,107 105,99.5" fill="#ffffff" fill-opacity="0.45"/>
+    <g fill="#000000" transform="translate(5 7)">
+      <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z"/>
+      <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z"/>
+      <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z"/>
+      <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z"/>
+      <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z"/>
+    </g>
+</svg>

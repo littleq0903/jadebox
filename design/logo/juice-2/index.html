@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>jadebox — Logo Presentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Arimo:wght@400;700&family=Geist+Mono:wght@400;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-hero: #000000;
+      --bg-sheet: #ffffff;
+      --ink-on-black: #ffffff;
+      --ink-on-white: #070707;
+      --ink-pure: #000000;
+      --muted-desc: #818181;
+      --muted-tab: #888888;
+      --muted-credit: #929292;
+      --code-bg: #424043;
+      --console-bg: #171518;
+      --line-btn: #292929;
+      --line-credit: #303030;
+      --line-pale: #eeeeee;
+      --jade: #6adb82;
+      --jade-bright: #b8f7c7;
+      --jade-mid: #34c769;
+      --jade-deep: #15803d;
+      --font-sans: 'Arimo', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --col-width: 890px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg-hero);
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      background-color: var(--bg-hero);
+      color: var(--ink-on-white);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    .container {
+      width: 100%;
+      max-width: calc(var(--col-width) + 80px);
+      margin: 0 auto;
+      padding-left: 40px;
+      padding-right: 40px;
+    }
+
+    /* ================= HERO ================= */
+    .hero {
+      position: relative;
+      background-color: var(--bg-hero);
+      color: var(--ink-on-black);
+      min-height: 790px;
+      padding-top: 30px;
+      padding-bottom: 130px;
+      overflow: hidden;
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 400;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--ink-on-black);
+      opacity: 0;
+      animation: navFadeIn 400ms ease-out 200ms forwards;
+    }
+
+    @keyframes navFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .nav-link {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 44px;
+    }
+
+    .nav-link::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: 11px;
+      width: 100%;
+      height: 1px;
+      background-color: var(--ink-on-black);
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 180ms ease-out;
+    }
+
+    .nav-link:hover::after,
+    .nav-link:focus-visible::after {
+      transform: scaleX(1);
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 32px;
+      padding: 8px 17px;
+      border: 1px solid var(--line-btn);
+      border-radius: 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--ink-on-black);
+      transition: border-color 150ms ease-out;
+    }
+
+    .btn-outline:hover,
+    .btn-outline:focus-visible {
+      border-color: var(--ink-on-black);
+    }
+
+    .hero-inner {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-top: 145px;
+    }
+
+    .hero-headline {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 64px;
+      line-height: 63px;
+      font-weight: 700;
+      letter-spacing: -4px;
+      color: var(--ink-on-black);
+    }
+
+    .headline-line {
+      display: block;
+      overflow: hidden;
+      padding-bottom: 4px;
+    }
+
+    .headline-line span {
+      display: inline-block;
+      transform: translateY(110%);
+      opacity: 0;
+      animation: lineReveal 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .headline-line:nth-child(2) span {
+      animation-delay: 120ms;
+    }
+
+    @keyframes lineReveal {
+      from {
+        transform: translateY(110%);
+        opacity: 0;
+      }
+      to {
+        transform: translateY(0);
+        opacity: 1;
+      }
+    }
+
+    .hero-mark-wrap {
+      margin-top: 84px;
+      width: 480px;
+      height: 480px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      will-change: transform;
+    }
+
+    .hero-mark-svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* Blade column shear entrance */
+    .blade-col {
+      opacity: 0;
+      transform-origin: center center;
+      animation: bladeShearIn 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .blade-col-1 { animation-delay: 350ms; }
+    .blade-col-2 { animation-delay: 410ms; }
+    .blade-col-3 { animation-delay: 470ms; }
+    .blade-col-4 { animation-delay: 530ms; }
+
+    @keyframes bladeShearIn {
+      from {
+        opacity: 0;
+        transform: skewX(-6deg) translate(-12px, 10px);
+      }
+      to {
+        opacity: 1;
+        transform: skewX(0deg) translate(0, 0);
+      }
+    }
+
+    .jade-core-hero {
+      opacity: 0;
+      transform-origin: 118px 112px;
+      animation: jadeAwaken 950ms cubic-bezier(0.22, 1, 0.36, 1) 520ms forwards;
+    }
+
+    @keyframes jadeAwaken {
+      from {
+        opacity: 0;
+        transform: scale(0.75);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .jade-glow-pulse {
+      animation: jadePulse 4.2s ease-in-out 1.4s infinite;
+      transform-origin: 118px 112px;
+    }
+
+    @keyframes jadePulse {
+      0%, 100% { opacity: 0.72; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.06); }
+    }
+
+    /* ================= WHITE SHEET ================= */
+    .sheet {
+      position: relative;
+      z-index: 2;
+      margin-top: -44px;
+      background-color: var(--bg-sheet);
+      border-top-left-radius: 44px;
+      border-top-right-radius: 44px;
+      padding-top: 126px;
+      padding-bottom: 28px;
+      color: var(--ink-on-white);
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .section + .section {
+      margin-top: 84px;
+    }
+
+    .section-heading {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 32px;
+      line-height: 38px;
+      font-weight: 700;
+      letter-spacing: -1.2px;
+      color: var(--ink-on-white);
+    }
+
+    .section-desc {
+      margin: 10px 0 0;
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 400;
+      color: var(--muted-desc);
+      max-width: 560px;
+    }
+
+    /* ================= SECTION 1: WORDMARK LOCKUP ================= */
+    .wordmark-lockup {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      height: 48px;
+    }
+
+    .wordmark-icon {
+      width: 48px;
+      height: 48px;
+      flex-shrink: 0;
+    }
+
+    .wordmark-text {
+      font-family: var(--font-sans);
+      font-size: 32px;
+      line-height: 38px;
+      font-weight: 700;
+      letter-spacing: -1.1px;
+      color: var(--ink-on-white);
+    }
+
+    /* ================= SECTION 2: BADGE ================= */
+    .badge-field {
+      position: relative;
+      width: 100%;
+      height: 440px;
+      margin-top: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .badge-field::before,
+    .badge-field::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background-color: var(--line-pale);
+    }
+
+    .badge-field::before {
+      left: 80px;
+    }
+
+    .badge-field::after {
+      right: 80px;
+    }
+
+    .badge-svg {
+      width: 240px;
+      height: 240px;
+      overflow: visible;
+    }
+
+    .badge-ring {
+      stroke-dasharray: 692;
+      stroke-dashoffset: 692;
+      transition: stroke-dashoffset 900ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .badge-field.is-visible .badge-ring {
+      stroke-dashoffset: 0;
+    }
+
+    .badge-arc-text {
+      opacity: 0;
+      transition: opacity 500ms ease-out 550ms;
+    }
+
+    .badge-field.is-visible .badge-arc-text {
+      opacity: 1;
+    }
+
+    /* ================= SECTION 3: MACOS MENU BAR & APP ICON ================= */
+    .menubar-frame {
+      width: 100%;
+      min-height: 248px;
+      margin-top: 52px;
+      border: 1px solid var(--ink-pure);
+      border-radius: 12px;
+      box-shadow: inset 0 0 0 2px var(--line-pale);
+      padding: 24px 40px 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+      background-color: var(--bg-sheet);
+    }
+
+    .menubar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+    }
+
+    .menubar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .menubar-mark-sm {
+      width: 22px;
+      height: 22px;
+    }
+
+    .menubar-clock {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      line-height: 18px;
+      font-weight: 400;
+      color: var(--ink-on-white);
+    }
+
+    .menubar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: var(--ink-pure);
+    }
+
+    .menubar-icon {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+
+    .menubar-pause {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -1px;
+    }
+
+    .live-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background-color: var(--jade);
+      box-shadow: 0 0 0 0 rgba(106, 219, 130, 0.45);
+      transition: box-shadow 600ms ease-out;
+    }
+
+    .menubar-frame.is-visible .live-dot {
+      box-shadow: 0 0 12px 4px rgba(106, 219, 130, 0.55);
+    }
+
+    .console-strip {
+      width: 100%;
+      min-height: 54px;
+      background-color: var(--console-bg);
+      border-radius: 6px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 20px;
+      color: var(--ink-on-black);
+    }
+
+    .console-caret {
+      display: inline-block;
+      width: 2px;
+      height: 14px;
+      background-color: var(--ink-on-black);
+      margin-left: 6px;
+      animation: caretBlink 1.1s steps(1) infinite;
+    }
+
+    @keyframes caretBlink {
+      0%, 50% { opacity: 1; }
+      50.01%, 100% { opacity: 0; }
+    }
+
+    .icon-specimen-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      width: 100%;
+      padding-top: 6px;
+    }
+
+    .specimen-group {
+      display: flex;
+      align-items: flex-end;
+      gap: 24px;
+    }
+
+    .specimen-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .specimen-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      line-height: 14px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--muted-tab);
+    }
+
+    .macos-app-icon {
+      width: 72px;
+      height: 72px;
+      border-radius: 16px;
+      background-color: var(--bg-hero);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 9px;
+    }
+
+    .macos-app-icon-sm {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      background-color: var(--bg-hero);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 5px;
+    }
+
+    /* ================= SECTION 4: API REQUEST ================= */
+    .api-section {
+      width: 100%;
+    }
+
+    .tab-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 26px;
+    }
+
+    .tab-btn {
+      position: relative;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 400;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--muted-tab);
+      padding-bottom: 8px;
+      transition: color 150ms ease-out;
+    }
+
+    .tab-btn:hover,
+    .tab-btn:focus-visible {
+      color: var(--ink-on-white);
+    }
+
+    .tab-btn.is-active {
+      color: var(--ink-on-white);
+    }
+
+    .tab-btn::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background-color: var(--ink-pure);
+      transform: scaleX(0);
+      transform-origin: right center;
+      transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .tab-btn.is-active::after {
+      transform: scaleX(1);
+    }
+
+    .request-block {
+      width: 100%;
+      min-height: 272px;
+      margin-top: 48px;
+      background-color: var(--code-bg);
+      border-radius: 8px;
+      padding: 20px 32px 32px;
+      text-align: left;
+      color: var(--ink-on-black);
+      transform: translateY(16px);
+      opacity: 0;
+      transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1), opacity 600ms ease-out;
+    }
+
+    .request-block.is-visible {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    .window-dots {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 20px;
+      margin-left: -14px;
+    }
+
+    .window-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background-color: var(--ink-on-white);
+    }
+
+    .code-group + .code-group {
+      margin-top: 24px;
+    }
+
+    .code-label {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 20px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--ink-on-black);
+      margin-bottom: 6px;
+    }
+
+    .code-pre {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-on-black);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .code-panel[hidden] {
+      display: none;
+    }
+
+    /* ================= POWERED BY & FOOTER ================= */
+    .credit-wrap {
+      margin-top: 100px;
+      width: 100%;
+    }
+
+    .credit-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      width: 100%;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--muted-credit);
+      transition: color 150ms ease-out;
+    }
+
+    .credit-link:hover,
+    .credit-link:focus-visible {
+      color: var(--ink-on-white);
+    }
+
+    .credit-arrow {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      transition: transform 160ms ease-out;
+    }
+
+    .credit-link:hover .credit-arrow {
+      transform: translate(2px, -2px);
+    }
+
+    .credit-rule {
+      margin: 24px 0 0;
+      border: none;
+      height: 1px;
+      background-color: var(--line-credit);
+    }
+
+    .footer {
+      margin-top: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      line-height: 16px;
+      letter-spacing: 0.2px;
+      text-transform: uppercase;
+    }
+
+    .footer-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      color: var(--muted-tab);
+    }
+
+    .footer-link {
+      display: inline-flex;
+      align-items: center;
+      height: 32px;
+      transition: color 150ms ease-out;
+    }
+
+    .footer-link:hover,
+    .footer-link:focus-visible {
+      color: var(--ink-on-white);
+    }
+
+    .footer-copy {
+      color: var(--ink-on-white);
+    }
+
+    /* ================= RESPONSIVE ================= */
+    @media (max-width: 1000px) {
+      .hero-headline {
+        font-size: 52px;
+        line-height: 52px;
+        letter-spacing: -3px;
+      }
+
+      .hero-mark-wrap {
+        width: 400px;
+        height: 400px;
+      }
+
+      .menubar-frame,
+      .request-block {
+        min-height: auto;
+      }
+    }
+
+    @media (max-width: 700px) {
+      .container {
+        padding-left: 24px;
+        padding-right: 24px;
+      }
+
+      .hero {
+        min-height: 650px;
+        padding-bottom: 90px;
+      }
+
+      .nav {
+        flex-direction: column;
+        gap: 16px;
+        font-size: 10px;
+      }
+
+      .nav-left {
+        gap: 20px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+
+      .hero-inner {
+        margin-top: 64px;
+      }
+
+      .hero-headline {
+        font-size: 38px;
+        line-height: 40px;
+        letter-spacing: -2px;
+      }
+
+      .hero-mark-wrap {
+        margin-top: 48px;
+        width: 280px;
+        height: 280px;
+      }
+
+      .sheet {
+        border-top-left-radius: 28px;
+        border-top-right-radius: 28px;
+        padding-top: 70px;
+      }
+
+      .section + .section {
+        margin-top: 56px;
+      }
+
+      .section-heading {
+        font-size: 26px;
+        line-height: 32px;
+      }
+
+      .section-desc {
+        font-size: 14px;
+        line-height: 21px;
+      }
+
+      .badge-field {
+        height: 340px;
+      }
+
+      .badge-field::before {
+        left: 20px;
+      }
+
+      .badge-field::after {
+        right: 20px;
+      }
+
+      .menubar-frame {
+        padding: 20px;
+      }
+
+      .menubar-clock {
+        font-size: 12px;
+      }
+
+      .icon-specimen-row {
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .request-block {
+        padding: 20px;
+      }
+
+      .window-dots {
+        margin-left: 0;
+      }
+
+      .code-pre,
+      .code-label {
+        font-size: 10px;
+        line-height: 18px;
+      }
+
+      .credit-wrap {
+        margin-top: 64px;
+      }
+
+      .footer {
+        flex-direction: column;
+        gap: 12px;
+        font-size: 10px;
+        text-align: center;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 150ms !important;
+      }
+
+      .nav,
+      .headline-line span,
+      .blade-col,
+      .jade-core-hero,
+      .request-block,
+      .badge-arc-text {
+        opacity: 1 !important;
+        transform: none !important;
+      }
+
+      .badge-ring {
+        stroke-dashoffset: 0 !important;
+      }
+
+      .live-dot {
+        box-shadow: 0 0 12px 4px rgba(106, 219, 130, 0.55) !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ================= HERO ================= -->
+  <header class="hero" id="index">
+    <div class="container">
+      <nav class="nav" aria-label="Primary">
+        <div class="nav-left">
+          <a href="#index" class="nav-link">INDEX</a>
+          <a href="#lockup" class="nav-link">WORDMARK</a>
+          <a href="#menubar" class="nav-link">SYSTEM</a>
+          <a href="#api" class="nav-link">BUILD</a>
+        </div>
+        <div class="nav-right">
+          <a href="#api" class="nav-link">GET STARTED</a>
+          <a href="#api" class="btn-outline">GITHUB</a>
+        </div>
+      </nav>
+
+      <div class="hero-inner">
+        <h1 class="hero-headline">
+          <span class="headline-line"><span>Open an instabox.</span></span>
+          <span class="headline-line"><span>Run Qwen4 inside it.</span></span>
+        </h1>
+
+        <!-- Large centered jadebox mark: Instabox blade cube opening with a shining jade crystal inside -->
+        <div class="hero-mark-wrap" id="heroMark">
+          <svg class="hero-mark-svg" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="jadebox logo mark: diagonal white blades forming an opening isometric box with a glowing green jade crystal shining inside">
+            <defs>
+              <radialGradient id="jadeHaloHero" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#6adb82" stop-opacity="0.72" />
+                <stop offset="48%" stop-color="#34c769" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="#6adb82" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="jadeFacetTop" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#d8fce2" />
+                <stop offset="100%" stop-color="#6adb82" />
+              </linearGradient>
+              <linearGradient id="jadeFacetLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#6adb82" />
+                <stop offset="100%" stop-color="#22a556" />
+              </linearGradient>
+              <linearGradient id="jadeFacetRight" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#34c769" />
+                <stop offset="100%" stop-color="#147a3c" />
+              </linearGradient>
+            </defs>
+
+            <!-- Soft jade radiance shining out of the opened box -->
+            <circle class="jade-glow-pulse" cx="118" cy="112" r="64" fill="url(#jadeHaloHero)" />
+
+            <!-- Left face thin blades (column 1) -->
+            <g class="blade-col blade-col-1" fill="#ffffff">
+              <path d="M40.5 103.5 L66 88.5 L37.5 98.5 A3 3 0 1 0 40.5 103.5 Z" />
+              <path d="M40.5 125.5 L84 100 L37.5 120.5 A3 3 0 1 0 40.5 125.5 Z" />
+              <path d="M40.5 147.5 L100 112.5 L37.5 142.5 A3 3 0 1 0 40.5 147.5 Z" />
+              <path d="M40.5 169.5 L106 131 L37.5 164.5 A3 3 0 1 0 40.5 169.5 Z" />
+              <path d="M59.5 180.5 L106 153 L56.5 175.5 A3 3 0 1 0 59.5 180.5 Z" />
+              <path d="M78.5 191.5 L106 175 L75.5 186.5 A3 3 0 1 0 78.5 191.5 Z" />
+            </g>
+
+            <!-- Upper lid blades lifted slightly up-left to open the box (column 2) -->
+            <g class="blade-col blade-col-2" fill="#ffffff" transform="translate(-7, -11)">
+              <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+              <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+              <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+              <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+            </g>
+
+            <!-- Shining Jade Core inside the opened box -->
+            <g class="jade-core-hero">
+              <!-- Isometric faceted jade crystal -->
+              <polygon points="118,86 140,99 118,112 96,99" fill="url(#jadeFacetTop)" />
+              <polygon points="96,99 118,112 118,138 96,125" fill="url(#jadeFacetLeft)" />
+              <polygon points="140,99 118,112 118,138 140,125" fill="url(#jadeFacetRight)" />
+              <!-- Crisp specular inner highlight -->
+              <polygon points="118,92 131,99.5 118,107 105,99.5" fill="#ffffff" fill-opacity="0.45" />
+            </g>
+
+            <!-- Lower right body blades shifted slightly down-right (columns 3 & 4) -->
+            <g class="blade-col blade-col-3" fill="#ffffff" transform="translate(5, 7)">
+              <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+              <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+            </g>
+            <g class="blade-col blade-col-4" fill="#ffffff" transform="translate(5, 7)">
+              <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+              <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+              <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+            </g>
+          </svg>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= WHITE EDITORIAL SHEET ================= -->
+  <main class="sheet">
+    <div class="container">
+
+      <!-- SECTION 1: WORDMARK LOCKUP -->
+      <section class="section" id="lockup" aria-label="Wordmark lockup">
+        <div class="wordmark-lockup">
+          <svg class="wordmark-icon" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g fill="#070707">
+              <path d="M40.5 103.5 L66 88.5 L37.5 98.5 A3 3 0 1 0 40.5 103.5 Z" />
+              <path d="M40.5 125.5 L84 100 L37.5 120.5 A3 3 0 1 0 40.5 125.5 Z" />
+              <path d="M40.5 147.5 L100 112.5 L37.5 142.5 A3 3 0 1 0 40.5 147.5 Z" />
+              <path d="M40.5 169.5 L106 131 L37.5 164.5 A3 3 0 1 0 40.5 169.5 Z" />
+              <path d="M59.5 180.5 L106 153 L56.5 175.5 A3 3 0 1 0 59.5 180.5 Z" />
+              <path d="M78.5 191.5 L106 175 L75.5 186.5 A3 3 0 1 0 78.5 191.5 Z" />
+            </g>
+            <g fill="#070707" transform="translate(-7, -11)">
+              <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+              <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+              <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+              <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+            </g>
+            <polygon points="118,86 140,99 118,112 96,99" fill="#6adb82" />
+            <polygon points="96,99 118,112 118,138 96,125" fill="#22a556" />
+            <polygon points="140,99 118,112 118,138 140,125" fill="#15803d" />
+            <g fill="#070707" transform="translate(5, 7)">
+              <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+              <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+              <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+              <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+              <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+            </g>
+          </svg>
+          <span class="wordmark-text">jadebox</span>
+        </div>
+      </section>
+
+      <!-- SECTION 2: BADGE -->
+      <section class="section" id="badge">
+        <h2 class="section-heading">Your OpenAI-compatible API<br />on demand</h2>
+        <p class="section-desc">Spin up an instabox, deploy Qwen4 in seconds, and<br />start building with a ready-made API endpoint.</p>
+
+        <div class="badge-field" data-reveal>
+          <svg class="badge-svg" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Circular seal badge reading AI ON DEMAND BY INSTABOX, OPEN YOUR INSTABOX">
+            <defs>
+              <path id="bottomArc" d="M 30,120 A 90,90 0 0,0 210,120" />
+            </defs>
+            <circle class="badge-ring" cx="120" cy="120" r="110" stroke="#070707" stroke-width="1" />
+            <!-- Small jade diamond accent at top -->
+            <polygon points="120,34 126,40 120,46 114,40" fill="#6adb82" />
+            <text x="120" y="102" text-anchor="middle" fill="#070707" font-family="Arimo, sans-serif" font-size="25" font-weight="700" letter-spacing="-1">AI ON</text>
+            <text x="120" y="128" text-anchor="middle" fill="#070707" font-family="Arimo, sans-serif" font-size="25" font-weight="700" letter-spacing="-1">DEMAND</text>
+            <text x="120" y="152" text-anchor="middle" fill="#070707" font-family="Arimo, sans-serif" font-size="9" font-weight="400" letter-spacing="0.6">BY INSTABOX</text>
+            <text class="badge-arc-text" fill="#070707" font-family="Arimo, sans-serif" font-size="12" font-weight="400" letter-spacing="1.2">
+              <textPath href="#bottomArc" startOffset="50%" text-anchor="middle">OPEN YOUR INSTABOX</textPath>
+            </text>
+          </svg>
+        </div>
+      </section>
+
+      <!-- SECTION 3: MACOS MENU BAR & APP ICON -->
+      <section class="section" id="menubar">
+        <h2 class="section-heading">The mark, at work</h2>
+        <p class="section-desc">At home in the macOS menu bar and dock, where jadebox lives<br />while your box runs.</p>
+
+        <div class="menubar-frame" data-reveal>
+          <!-- macOS Menu Bar Row -->
+          <div class="menubar-row">
+            <div class="menubar-left">
+              <svg class="menubar-mark-sm" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="jadebox macOS menu bar icon">
+                <g fill="#000000" transform="translate(-7, -11)">
+                  <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+                  <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+                  <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+                  <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+                </g>
+                <polygon points="118,84 142,98 118,112 94,98" fill="#6adb82" />
+                <polygon points="94,98 118,112 118,140 94,126" fill="#22a556" />
+                <polygon points="142,98 118,112 118,140 142,126" fill="#15803d" />
+                <g fill="#000000" transform="translate(5, 7)">
+                  <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+                  <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+                  <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+                  <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+                  <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+                </g>
+              </svg>
+            </div>
+
+            <div class="menubar-clock">Mon Jun 15 11:41 AM</div>
+
+            <div class="menubar-right" aria-hidden="true">
+              <!-- Search icon -->
+              <svg class="menubar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+              </svg>
+              <!-- Pause glyph -->
+              <span class="menubar-pause">II</span>
+              <!-- Sun icon -->
+              <svg class="menubar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <line x1="12" y1="2" x2="12" y2="4.5" />
+                <line x1="12" y1="19.5" x2="12" y2="22" />
+                <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                <line x1="2" y1="12" x2="4.5" y2="12" />
+                <line x1="19.5" y1="12" x2="22" y2="12" />
+                <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+              </svg>
+              <!-- Status green live dot -->
+              <span class="live-dot" title="Box running"></span>
+            </div>
+          </div>
+
+          <!-- Console Strip -->
+          <div class="console-strip">
+            <span>&gt; instabox open --model qwen4</span><span class="console-caret" aria-hidden="true"></span>
+          </div>
+
+          <!-- App Icon & Small Scale Specimens -->
+          <div class="icon-specimen-row">
+            <div class="specimen-group">
+              <div class="specimen-item">
+                <div class="macos-app-icon" role="img" aria-label="jadebox macOS app icon 72px">
+                  <svg width="100%" height="100%" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <g fill="#ffffff">
+                      <path d="M40.5 103.5 L66 88.5 L37.5 98.5 A3 3 0 1 0 40.5 103.5 Z" />
+                      <path d="M40.5 125.5 L84 100 L37.5 120.5 A3 3 0 1 0 40.5 125.5 Z" />
+                      <path d="M40.5 147.5 L100 112.5 L37.5 142.5 A3 3 0 1 0 40.5 147.5 Z" />
+                      <path d="M40.5 169.5 L106 131 L37.5 164.5 A3 3 0 1 0 40.5 169.5 Z" />
+                      <path d="M59.5 180.5 L106 153 L56.5 175.5 A3 3 0 1 0 59.5 180.5 Z" />
+                      <path d="M78.5 191.5 L106 175 L75.5 186.5 A3 3 0 1 0 78.5 191.5 Z" />
+                    </g>
+                    <g fill="#ffffff" transform="translate(-7, -11)">
+                      <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+                      <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+                      <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+                      <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+                    </g>
+                    <polygon points="118,86 140,99 118,112 96,99" fill="#b8f7c7" />
+                    <polygon points="96,99 118,112 118,138 96,125" fill="#6adb82" />
+                    <polygon points="140,99 118,112 118,138 140,125" fill="#22a556" />
+                    <g fill="#ffffff" transform="translate(5, 7)">
+                      <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+                      <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+                      <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+                      <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+                      <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+                    </g>
+                  </svg>
+                </div>
+                <span class="specimen-label">APP ICON</span>
+              </div>
+
+              <div class="specimen-item">
+                <div class="macos-app-icon-sm" role="img" aria-label="jadebox small app icon 40px">
+                  <svg width="100%" height="100%" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <g fill="#ffffff" transform="translate(-7, -11)">
+                      <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+                      <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+                      <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+                      <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+                    </g>
+                    <polygon points="118,86 140,99 118,112 96,99" fill="#b8f7c7" />
+                    <polygon points="96,99 118,112 118,138 96,125" fill="#6adb82" />
+                    <polygon points="140,99 118,112 118,138 140,125" fill="#22a556" />
+                    <g fill="#ffffff" transform="translate(5, 7)">
+                      <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+                      <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+                      <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+                      <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+                      <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+                    </g>
+                  </svg>
+                </div>
+                <span class="specimen-label">DOCK 40PX</span>
+              </div>
+            </div>
+
+            <div class="specimen-item">
+              <svg width="72" height="72" viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="jadebox mark on light background">
+                <g fill="#000000">
+                  <path d="M40.5 103.5 L66 88.5 L37.5 98.5 A3 3 0 1 0 40.5 103.5 Z" />
+                  <path d="M40.5 125.5 L84 100 L37.5 120.5 A3 3 0 1 0 40.5 125.5 Z" />
+                  <path d="M40.5 147.5 L100 112.5 L37.5 142.5 A3 3 0 1 0 40.5 147.5 Z" />
+                  <path d="M40.5 169.5 L106 131 L37.5 164.5 A3 3 0 1 0 40.5 169.5 Z" />
+                  <path d="M59.5 180.5 L106 153 L56.5 175.5 A3 3 0 1 0 59.5 180.5 Z" />
+                  <path d="M78.5 191.5 L106 175 L75.5 186.5 A3 3 0 1 0 78.5 191.5 Z" />
+                </g>
+                <g fill="#000000" transform="translate(-7, -11)">
+                  <path d="M48.5 76.2 L128 29.5 L42.5 65.8 A6.2 6.2 0 1 0 48.5 76.2 Z" />
+                  <path d="M67.5 87.2 L147 40.5 L61.5 76.8 A6.2 6.2 0 1 0 67.5 87.2 Z" />
+                  <path d="M86.5 98.2 L166 51.5 L80.5 87.8 A6.2 6.2 0 1 0 86.5 98.2 Z" />
+                  <path d="M105.5 109.2 L185 62.5 L99.5 98.8 A6.2 6.2 0 1 0 105.5 109.2 Z" />
+                </g>
+                <polygon points="118,86 140,99 118,112 96,99" fill="#6adb82" />
+                <polygon points="96,99 118,112 118,138 96,125" fill="#22a556" />
+                <polygon points="140,99 118,112 118,138 140,125" fill="#15803d" />
+                <g fill="#000000" transform="translate(5, 7)">
+                  <path d="M126.2 128.8 L206 82 L118.8 116.2 A7.4 7.4 0 1 0 126.2 128.8 Z" />
+                  <path d="M126.2 150.8 L206 104 L118.8 138.2 A7.4 7.4 0 1 0 126.2 150.8 Z" />
+                  <path d="M126.2 172.8 L206 126 L118.8 160.2 A7.4 7.4 0 1 0 126.2 172.8 Z" />
+                  <path d="M126.2 194.8 L206 148 L118.8 182.2 A7.4 7.4 0 1 0 126.2 194.8 Z" />
+                  <path d="M126.2 216.8 L206 170 L118.8 204.2 A7.4 7.4 0 1 0 126.2 216.8 Z" />
+                </g>
+              </svg>
+              <span class="specimen-label">MARK ON LIGHT</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: API REQUEST -->
+      <section class="section api-section" id="api">
+        <div class="tab-row" role="tablist" aria-label="API example">
+          <button class="tab-btn is-active" role="tab" aria-selected="true" aria-controls="panel-request" id="tab-request" type="button">REQUEST</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-response" id="tab-response" type="button">RESPONSE</button>
+        </div>
+
+        <h2 class="section-heading">Drop-in OpenAI-compatible API</h2>
+        <p class="section-desc">Point any OpenAI SDK at your endpoint and go. No new<br />libraries, no new mental model.</p>
+
+        <div class="request-block" data-reveal>
+          <div class="window-dots" aria-hidden="true">
+            <span class="window-dot"></span>
+            <span class="window-dot"></span>
+            <span class="window-dot"></span>
+          </div>
+
+          <div class="code-panel" id="panel-request" role="tabpanel" aria-labelledby="tab-request">
+            <div class="code-group">
+              <div class="code-label">BASE URL</div>
+              <pre class="code-pre">https://api.jadebox.dev/v1</pre>
+            </div>
+            <div class="code-group">
+              <div class="code-label">REQUEST</div>
+              <pre class="code-pre">curl -X POST https://api.jadebox.dev/v1/chat/completions \
+  --header "Authorization: Bearer $JADEBOX_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "model": "qwen4-chat",
+    "messages": [{ "role": "user", "content": "Hello from instabox." }]
+  }'</pre>
+            </div>
+          </div>
+
+          <div class="code-panel" id="panel-response" role="tabpanel" aria-labelledby="tab-response" hidden>
+            <div class="code-group">
+              <div class="code-label">200 OK · QWEN4 ON INSTABOX</div>
+              <pre class="code-pre">{
+  "id": "chatcmpl-jb-9f3a2c",
+  "object": "chat.completion",
+  "model": "qwen4-chat",
+  "choices": [{
+    "index": 0,
+    "message": {
+      "role": "assistant",
+      "content": "Instabox GPU ready. Qwen4 is live on your endpoint."
+    },
+    "finish_reason": "stop"
+  }]
+}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- POWERED BY INSTABOX -->
+      <div class="credit-wrap">
+        <a href="#index" class="credit-link">
+          <svg class="credit-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5" />
+            <polyline points="9 9 15 9 15 15" />
+            <line x1="9" y1="15" x2="15" y2="9" />
+          </svg>
+          <span>Powered by Instabox</span>
+        </a>
+        <hr class="credit-rule" />
+      </div>
+
+      <!-- FOOTER -->
+      <footer class="footer">
+        <div class="footer-links">
+          <a href="#lockup" class="footer-link">WORDMARK</a>
+          <a href="#menubar" class="footer-link">SYSTEM</a>
+          <a href="#api" class="footer-link">DOCS</a>
+          <a href="#api" class="footer-link">GITHUB</a>
+        </div>
+        <div class="footer-copy">© 2026 JADEBOX · POWERED BY INSTABOX</div>
+      </footer>
+
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Scroll-tied subtle parallax for hero mark (85% speed as white sheet rises like a lid)
+      const heroMark = document.getElementById('heroMark');
+      if (heroMark && !reducedMotion) {
+        let ticking = false;
+        window.addEventListener('scroll', function () {
+          if (!ticking) {
+            window.requestAnimationFrame(function () {
+              const y = window.scrollY;
+              if (y < 900) {
+                heroMark.style.transform = 'translateY(' + (y * 0.15).toFixed(2) + 'px)';
+              }
+              ticking = false;
+            });
+            ticking = true;
+          }
+        }, { passive: true });
+      }
+
+      // IntersectionObserver reveals for badge, menu bar live dot, and API request block
+      const revealEls = document.querySelectorAll('[data-reveal]');
+      if ('IntersectionObserver' in window && !reducedMotion) {
+        const io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.22 });
+        revealEls.forEach(function (el) { io.observe(el); });
+      } else {
+        revealEls.forEach(function (el) { el.classList.add('is-visible'); });
+      }
+
+      // Interactive REQUEST / RESPONSE tabs
+      const tabs = document.querySelectorAll('.tab-btn');
+      const panels = document.querySelectorAll('.code-panel');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          const targetId = tab.getAttribute('aria-controls');
+          tabs.forEach(function (t) {
+            const active = t === tab;
+            t.classList.toggle('is-active', active);
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          panels.forEach(function (panel) {
+            panel.hidden = panel.id !== targetId;
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
