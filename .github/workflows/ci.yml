@@ -1,14 +1,17 @@
 name: CI
 
-# On-demand only for now: the macOS job runs on GitHub-hosted macos-15, which is costly.
-# Restore push/PR triggers when we move to a self-hosted instabox macOS runner.
+# Runs on instabox CI boxes (fresh Ubuntu 24.04 per job, deleted when the job
+# ends) instead of GitHub-hosted runners: the shell job is light (instabox-small,
+# 2 vCPU / 4 GiB) and the swift job needs macOS (instabox-macos, a shared Mac).
+# Triggers on PRs so every change is checked before merge.
 on:
+  pull_request:
   workflow_dispatch:
 
 jobs:
   shell:
     name: shellcheck + bats + bash coverage
-    runs-on: ubuntu-latest
+    runs-on: instabox-small
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +32,7 @@ jobs:
 
   swift:
     name: swift build + test + coverage
-    runs-on: macos-15
+    runs-on: instabox-macos
     steps:
       - uses: actions/checkout@v4
 
