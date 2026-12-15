@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optional Hugging Face access token for Strata downloads. `jadebox set-hf-token
+  --stdin` / `--clear` and `hf-token-status` save, replace and forget one token in
+  the macOS Keychain (never in config, state, argv or logs). `jadebox create
+  --use-hf-token` opts a Strata box in: the token is delivered over a private FIFO
+  handoff and used only for the install-only model download, never for the server,
+  the preset or the boot service. The Models tab grows a Hugging Face row (Add /
+  Replace / Forget, inline confirmation, Keychain-unavailable retry); on Machines,
+  clicking a Strata GPU row with a saved token asks for consent inline before
+  creating. (`584589a`, 2026-12-15)
 - Menu bar queue awareness: while a box waits for a GPU, the menu bar label shows
   its place in line (`#N in line`) whatever the chosen metric; a new *Queue
   Position* menu bar metric shows only that. A box entering the queued phase

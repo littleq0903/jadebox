@@ -145,7 +145,10 @@ enum Snapshot {
         let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
             ("ready", base, one, false), ("machines", base, two, true), ("models", base, two, false),
             ("stopped", stopped, one, false), ("empty", absent, [], false), ("queued", queued, one, false),
-            ("setup", setup, one, false), ("logs", setup, one, true)]
+            ("setup", setup, one, false), ("logs", setup, one, true),
+            ("models-hf-none", base, two, false), ("models-hf-editing", base, two, false),
+            ("models-hf-saved", base, two, false), ("models-hf-error", base, two, false),
+            ("models-hf-unavailable", base, two, false), ("machines-strata-consent", base, two, true)]
         for (name, st, boxes, open) in states {
             let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
                              prefill: name == "ready" ? prefill : [],
@@ -154,7 +157,16 @@ enum Snapshot {
             m.tailscale = TailscaleInfo(account: "you@example.com", tailnet: "example.com",
                                         host: "your-mac.tail1234.ts.net.", state: "Running",
                                         credential: m.keyKind ?? "none")
-            if name == "models" { m.showModels = true }
+            if name == "models" || name.hasPrefix("models-hf") { m.showModels = true }
+            if name == "models-hf-none" { m.hfTokenStatus = "none" }
+            if name == "models-hf-editing" { m.hfTokenStatus = "none"; m.editingHfToken = true; m.hfTokenDraft = "hf_…" }
+            if name == "models-hf-saved" { m.hfTokenStatus = "saved" }
+            if name == "models-hf-error" { m.hfTokenStatus = "none"; m.editingHfToken = true; m.hfTokenDraft = "nope"; m.hfTokenError = "Enter a Hugging Face token starting with hf_." }
+            if name == "models-hf-unavailable" { m.hfTokenUnavailable = true }
+            if name == "machines-strata-consent" {
+                m.hfTokenStatus = "saved"
+                m.strataTokenChoice.present(for: "rtx4090")
+            }
             if name == "logs" {
                 m.logsOpen = true; m.logsFromMachines = true
                 m.logLines = (1...30).map { "==> 11:1\($0 % 10):0\($0 % 10) loading layer \($0)/40  vram \(Double($0) * 0.98) GiB" } + ["ok  jade ready"]

@@ -2,13 +2,17 @@
 # Runs inside the instabox box. Idempotent: every step skips what is already done.
 #   bootstrap.sh base     packages, CUDA 13 toolkit (jade only), SSH key, Tailscale install (no login)
 #   bootstrap.sh jade     clone + ./setup.sh --service, context drop-in, tailscale serve, idle stop
-#   bootstrap.sh strata   Strata Terminal + strata launch (Qwen4 build), boot service, tailscale serve, idle stop
+#   bootstrap.sh strata [DIR]  Strata Terminal + strata launch (Qwen4 build), boot service, tailscale serve, idle stop
+#                             DIR: a private directory holding `input`, a FIFO with a Hugging Face
+#                             token for the authenticated download (jadebox creates it per box)
 # Settings come from box.env next to this script (written by bin/jadebox).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$HERE/box.env"
+# shellcheck source=/dev/null
+[ -f "$HERE/strata-auth.sh" ] && . "$HERE/strata-auth.sh"
 STATE_DIR=$HOME/.jadebox
 mkdir -p "$STATE_DIR"
 
@@ -150,6 +154,19 @@ EOF
 }
 
 phase_strata() {
+    # DIR (optional): a private FIFO handoff from jadebox. The token is read before any slow step
+    # and stays a non-exported local; it must never reach the installer, the preset or the service.
+    local hfdir=${1:-} hftoken=""
+    if [ -n "$hfdir" ]; then
+        # Unset any inherited HF credential so the token below is the only one Strata sees.
+        unset HF_TOKEN HUGGING_FACE_HUB_TOKEN HF_ENDPOINT
+        if command -v hf_read_fifo >/dev/null 2>&1; then
+            hftoken=$(hf_read_fifo "$hfdir") || { echo "Strata token delivery failed. Retry with jadebox resume." >&2; exit 1; }
+        else
+            echo "strata-auth.sh missing: cannot deliver the Hugging Face token" >&2; exit 1
+        fi
+    fi
+
     export PATH="$HOME/.local/bin:$PATH"
     if ! command -v strata >/dev/null; then
         log "Strata Terminal"
@@ -158,6 +175,18 @@ phase_strata() {
     fi
     local strata; strata=$(command -v strata) || { echo "strata not installed" >&2; exit 1; }
     "$strata" --version
+
+    # An opted-in box downloads its model with the token first (install-only), so the launch below
+    # serves an already-downloaded bundle without ever seeing the credential.
+    if [ -n "$hftoken" ]; then
+        log "Downloading Strata model with Hugging Face authentication"
+        if ! strata_auth_setup "$hftoken" "$strata" "$STRATA_FAMILY" "$STRATA_BUILD" "$QWEN4_MAX_CTX"; then
+            hftoken=""
+            echo "Strata download failed. Check token access and retry with jadebox resume." >&2
+            exit 1
+        fi
+        hftoken=""
+    fi
 
     log "Strata: ${MODEL_ID:-$STRATA_FAMILY-$STRATA_BUILD}, ${QWEN4_MAX_CTX} ctx (download + first load)"
     "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
@@ -256,6 +285,6 @@ EOF
 case "${1:-}" in
     base) phase_base ;;
     jade) phase_jade ;;
-    strata) phase_strata ;;
-    *) echo "usage: $0 base|jade|strata" >&2; exit 2 ;;
+    strata) phase_strata ${2:+$2} ;;
+    *) echo "usage: $0 base|jade|strata [DIR]" >&2; exit 2 ;;
 esac

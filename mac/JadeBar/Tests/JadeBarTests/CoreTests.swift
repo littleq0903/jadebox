@@ -144,6 +144,106 @@ struct FreeBoxNameTests {
     }
 }
 
+@Suite("strataTokenArguments")
+struct StrataTokenArgumentsTests {
+    @Test("an explicit Strata opt-in appends the flag")
+    func optedIn() {
+        #expect(strataTokenArguments(runtime: "strata", optedIn: true) == ["--use-hf-token"])
+    }
+
+    @Test("no opt-in stays anonymous")
+    func notOptedIn() {
+        #expect(strataTokenArguments(runtime: "strata", optedIn: false) == [])
+        #expect(strataTokenArguments(runtime: "jade", optedIn: true) == [])
+        #expect(strataTokenArguments(runtime: "jade", optedIn: false) == [])
+    }
+
+    @Test("a nil runtime stays anonymous")
+    func nilRuntime() {
+        #expect(strataTokenArguments(runtime: nil, optedIn: true) == [])
+        #expect(strataTokenArguments(runtime: nil, optedIn: false) == [])
+    }
+}
+
+@Suite("StrataTokenChoice")
+struct StrataTokenChoiceTests {
+    @Test("present shows the consent for a GPU, initially unchecked")
+    func present() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        #expect(c.pending)
+        #expect(!c.useHFToken)
+        #expect(c.gpu == "rtx4090")
+    }
+
+    @Test("present with nil dismisses the consent")
+    func dismiss() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.present(for: nil)
+        #expect(!c.pending)
+        #expect(c.gpu == nil)
+    }
+
+    @Test("presenting another GPU moves the choice there, unchecked")
+    func switchGpu() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.useHFToken = true
+        c.present(for: "l4")
+        #expect(c.gpu == "l4")
+        #expect(!c.useHFToken)
+        #expect(c.pending)
+    }
+
+    @Test("consume resets the choice for that GPU only")
+    func consume() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.useHFToken = true
+        c.consume(gpu: "rtx4090")
+        #expect(!c.pending)
+        #expect(!c.useHFToken)
+        #expect(c.gpu == nil)
+    }
+
+    @Test("consume for a different GPU is a no-op")
+    func consumeOther() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.useHFToken = true
+        c.consume(gpu: "l4")
+        #expect(c.pending)
+        #expect(c.useHFToken)
+        #expect(c.gpu == "rtx4090")
+    }
+
+    @Test("reset clears everything")
+    func reset() {
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.useHFToken = true
+        c.reset()
+        #expect(!c.pending)
+        #expect(!c.useHFToken)
+        #expect(c.gpu == nil)
+    }
+
+    @Test("the first opted-in create then the second is anonymous")
+    func firstOptInSecondAnonymous() {
+        // Simulates the Machines tab flow: click a Strata GPU row (consent shown, off),
+        // tick the checkbox, create; the next create on that GPU must be anonymous.
+        var c = StrataTokenChoice()
+        c.present(for: "rtx4090")
+        c.useHFToken = true
+        let firstArgs = strataTokenArguments(runtime: "strata", optedIn: c.useHFToken)
+        c.consume(gpu: "rtx4090")
+        let secondArgs = strataTokenArguments(runtime: "strata", optedIn: c.useHFToken)
+        #expect(firstArgs == ["--use-hf-token"])
+        #expect(secondArgs == [])
+    }
+}
+
 @Suite("BoxSummary phase and title")
 struct SummaryTests {
     private func summary(phase: String, queuePosition: Int? = nil) -> BoxSummary {

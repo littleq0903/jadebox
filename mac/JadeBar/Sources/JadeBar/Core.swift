@@ -115,3 +115,49 @@ func summaryTitle(_ b: BoxSummary) -> String {
     default: return summaryPhase(b).title
     }
 }
+
+/// The create arguments for a GPU row's Hugging Face token consent.
+///
+/// The token reaches the box only when the user explicitly opted in (a Strata GPU row with the
+/// checkbox ticked), so non-Strata rows and unticked rows stay anonymous. The CLI enforces the
+/// same rule; this keeps the app from even offering a stray `--use-hf-token`.
+func strataTokenArguments(runtime: String?, optedIn: Bool) -> [String] {
+    guard optedIn, runtime == "strata" else { return [] }
+    return ["--use-hf-token"]
+}
+
+/// The Machines tab's pending "use the Hugging Face token" choice for one GPU row.
+///
+/// Set when a Strata GPU row is clicked while a token is saved; the checkbox starts off, and the
+/// choice is consumed (reset) when the create starts, so the next create on that GPU is anonymous
+/// unless the user opts in again. `pending` is the value the view reads; `useHFToken` is what the
+/// checkbox shows.
+struct StrataTokenChoice: Equatable {
+    var pending = false
+    var useHFToken = false
+
+    /// The GPU whose row is showing the consent UI, or nil.
+    var gpu: String?
+
+    /// Clicking a GPU row offers the consent (initially unchecked); nil dismisses it.
+    mutating func present(for newGpu: String?) {
+        gpu = newGpu
+        useHFToken = false
+        pending = newGpu != nil
+    }
+
+    /// Starting the create consumes this GPU's choice; a nil `gpu` resets everything.
+    mutating func consume(gpu: String?) {
+        guard let gpu, gpu == self.gpu else { return }
+        self.gpu = nil
+        useHFToken = false
+        pending = false
+    }
+
+    /// The saved token disappeared (or was never saved): no row can show the consent UI.
+    mutating func reset() {
+        gpu = nil
+        useHFToken = false
+        pending = false
+    }
+}
