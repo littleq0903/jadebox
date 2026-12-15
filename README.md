@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-# instabox-llm - JadeBox
+# JadeBox - instabox-llm
 
 **Your own OpenAI-compatible API on demand.** Spin up Qwen4-35B-A3B on a cloud RTX 5090 in one click, reach it
 privately over your tailnet, and shut it down when you are done.
