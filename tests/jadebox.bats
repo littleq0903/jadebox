@@ -361,7 +361,8 @@ teardown() {
         grep -q "creating jade-5090-2" "$HOME/create.out" 2>/dev/null && break
         sleep 0.1
     done
-    kill "$pid" 2>/dev/null
+    # The process may already have exited on a fast runner; only kill a live one.
+    kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null || true
     grep -q "creating jade-5090-2" "$HOME/create.out"
 }
