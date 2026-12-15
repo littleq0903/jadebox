@@ -19,7 +19,7 @@ All notable changes to this project are documented here. The format follows
   *omp default* switch with a **Model providers** row: two independent switches,
   pending toggles for boxes without an endpoint ("Waiting for endpoint"), a
   warning icon prompting a settings review when a provider errors, and no
-  automatic retries. (pending hash, 2026-12-15)
+  automatic retries. (`9bc974d`, 2026-12-15)
 - Optional Hugging Face access token for Strata downloads. `jadebox set-hf-token
   --stdin` / `--clear` and `hf-token-status` save, replace and forget one token in
   the macOS Keychain (never in config, state, argv or logs). `jadebox create
