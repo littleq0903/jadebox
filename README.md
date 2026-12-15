@@ -29,6 +29,16 @@ the `instabox` CLI signed in. What instabox-llm adds is the *model serving* part
 to serve Qwen4-35B-A3B, joining it privately to your Tailscale network, and giving you one menu bar app (or one
 CLI) to create, watch, use and delete those boxes.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="design/jadebar-panel-ready.png" alt="JadeBar box tab: a running box with endpoint, speed and cost"><br><sub><b>Box tab</b> — state, endpoint, speed, session cost</sub></td>
+    <td width="33%" align="center"><img src="design/jadebar-panel-machines.png" alt="JadeBar Machines tab: several boxes with status, uptime and cost"><br><sub><b>Machines tab</b> — every box's status, uptime, cost, tailnet state</sub></td>
+    <td width="33%" align="center"><img src="design/jadebar-panel-models.png" alt="JadeBar Models tab: per-GPU default model selection"><br><sub><b>Models tab</b> — the default model each new box serves</sub></td>
+  </tr>
+</table>
+
 ## Features
 
 - **Any Instabox GPU**: [jade](https://github.com/c4pt0r/jade) on an RTX 5090 or RTX PRO 6000, and
@@ -88,6 +98,8 @@ checksummed weights, and publishes the server to your tailnet. `bin/jadebox logs
 the box waits in line — and you can leave the line (`jadebox cancel`).
 
 Later starts are back in about a minute: the weights are already on disk and jade and Tailscale start at boot.
+
+<p align="center"><img src="design/jadebar-panel-setup.png" width="340" alt="JadeBar box tab during setup: downloading weights progress"><br><sub>Setup progress while the box installs and downloads weights.</sub></p>
 
 ### 4. Use it
 
