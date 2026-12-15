@@ -50,15 +50,26 @@ enum Phase: String {
 }
 
 enum MenuBarMetric: String, CaseIterable, Identifiable {
-    case none = "", sessionCost, hourly, decode
+    case queue, none = "", sessionCost, hourly, decode
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .queue: "Queue Position"
         case .none: "Icon Only"
         case .sessionCost: "Session Cost"
         case .hourly: "Cost per Hour"
         case .decode: "Decode Speed"
         }
+    }
+}
+
+/// Menu bar text: while a box waits for a GPU, its place in line is always shown (next to the icon),
+/// whatever the chosen metric. Otherwise the metric's value.
+func menuBarLabel(queuePosition: Int?, metric: MenuBarMetric, metricText: String?) -> String? {
+    if let p = queuePosition { return "#\(p) in line" }
+    switch metric {
+    case .queue: return nil
+    default: return metricText
     }
 }
 

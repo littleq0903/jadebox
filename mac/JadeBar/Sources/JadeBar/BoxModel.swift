@@ -262,18 +262,28 @@ final class BoxModel: ObservableObject {
         didSet { UserDefaults.standard.set(menuBarMetric.rawValue, forKey: "menuBarMetric") }
     }
 
+    /// A box waiting for a GPU: its place in line, or nil when none is queued.
+    var queuedBoxPosition: Int? {
+        if phase == .queued {
+            return status?.queuePosition ?? boxes.first { $0.phase == "queued" }?.queuePosition
+        }
+        return boxes.first { $0.phase == "queued" }?.queuePosition
+    }
+
     var menuBarText: String? {
+        let metricText: String?
         switch menuBarMetric {
-        case .none: return nil
+        case .queue, .none: metricText = nil
         case .sessionCost:
             let costs = boxes.compactMap(\.sessionCostUSD)
-            return costs.isEmpty ? nil : String(format: "$%.2f", costs.reduce(0, +))
+            metricText = costs.isEmpty ? nil : String(format: "$%.2f", costs.reduce(0, +))
         case .hourly:
-            return runningUSDPerHour > 0 ? String(format: "$%.2f/h", runningUSDPerHour) : nil
+            metricText = runningUSDPerHour > 0 ? String(format: "$%.2f/h", runningUSDPerHour) : nil
         case .decode:
             guard phase == .ready, let t = status?.lastDecodeTps else { return nil }
-            return "\(Int(t.rounded())) tok/s"
+            metricText = "\(Int(t.rounded())) tok/s"
         }
+        return menuBarLabel(queuePosition: queuedBoxPosition, metric: menuBarMetric, metricText: metricText)
     }
 
     /// One click towards a Tailscale OAuth client: opens the admin console's OAuth clients page and asks for
@@ -372,6 +382,11 @@ final class BoxModel: ObservableObject {
         if now == .error, previousPhase != .error {
             play("Basso")
             notify("\(s.box) needs attention", s.setupLine ?? "Setup failed")
+        }
+        if now == .queued, previousPhase != .queued, previousPhase != .unknown {
+            // joined the GPU line: one chime (unless sounds are off), so the user notices the wait.
+            // previousPhase == .unknown means the app just started and the box was already queued.
+            play("Glass")
         }
         previousPhase = now
         previousState = s.state

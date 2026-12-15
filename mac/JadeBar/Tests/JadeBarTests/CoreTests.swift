@@ -61,6 +61,29 @@ struct MenuBarMetricTests {
     }
 }
 
+@Suite("menuBarLabel")
+struct MenuBarLabelTests {
+    @Test("a queued box shows its place in line whatever the metric")
+    func queuedWins() {
+        #expect(menuBarLabel(queuePosition: 2, metric: .none, metricText: nil) == "#2 in line")
+        #expect(menuBarLabel(queuePosition: 1, metric: .decode, metricText: "900 tok/s") == "#1 in line")
+        #expect(menuBarLabel(queuePosition: 3, metric: .sessionCost, metricText: "$1.20") == "#3 in line")
+    }
+
+    @Test("the queue metric shows nothing when no box is queued")
+    func queueMetricIdle() {
+        #expect(menuBarLabel(queuePosition: nil, metric: .queue, metricText: nil) == nil)
+        #expect(menuBarLabel(queuePosition: nil, metric: .queue, metricText: "stale") == nil)
+    }
+
+    @Test("otherwise the metric's own text is shown")
+    func fallsBackToMetric() {
+        #expect(menuBarLabel(queuePosition: nil, metric: .sessionCost, metricText: "$1.20") == "$1.20")
+        #expect(menuBarLabel(queuePosition: nil, metric: .decode, metricText: "900 tok/s") == "900 tok/s")
+        #expect(menuBarLabel(queuePosition: nil, metric: .none, metricText: nil) == nil)
+    }
+}
+
 @Suite("LineBuffer")
 struct LineBufferTests {
     @Test("returns the last non-empty line of a chunk")
