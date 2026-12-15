@@ -17,6 +17,10 @@ id_ed25519*
 tskey-*
 .claude/settings.local.json
 
+# Local debug output (jadebox diag), coverage reports
+diag-*.md
+coverage/
+
 # Swift / Xcode build output
 .build/
 .swiftpm/
