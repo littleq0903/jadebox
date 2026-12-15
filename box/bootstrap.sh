@@ -120,7 +120,9 @@ wait_health() { # service
 phase_jade() {
     log "jade source"
     if [ -d ~/jade/.git ]; then
-        git -C ~/jade fetch -q origin && git -C ~/jade checkout -q "$JADE_REF" && git -C ~/jade pull -q --ff-only || true
+        # Best-effort update to the pinned ref; any failure is fine, the clone below is the fallback.
+        # shellcheck disable=SC2015
+        git -C ~/jade fetch -q origin && git -C ~/jade checkout -q "$JADE_REF" && git -C ~/jade pull -q --ff-only 2>/dev/null || true
     else
         git clone -q "$JADE_REPO" ~/jade && git -C ~/jade checkout -q "$JADE_REF"
     fi
