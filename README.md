@@ -129,6 +129,10 @@ curl https://jade-5090.<tailnet>.ts.net/v1/chat/completions -H 'Content-Type: ap
 Point any OpenAI-compatible client (SDKs, pi, omp, …) at that base URL. The box answers as the model id you chose
 in the Models tab.
 
+<p align="center"><img src="design/jadebar-omp-session.gif" width="720" alt="An oh-my-pi coding session running on this repo's own box: the status bar reads Qwen4-35B-A3B (jade on jade-pro6000, instabox RTX PRO 6000) — 1M context, session cost $1.96 over 47 minutes."><br><sub>Live example: an <a href="https://github.com/can1357/oh-my-pi">omp</a> coding session served by this project's own box —
+<b>Qwen4-35B-A3B</b> (jade on <b>jade-pro6000</b>, instabox <b>RTX PRO 6000</b>, 96 GB, 1M-token context,
+$3.19/h). One box, a few dollars, and the agent keeps working.</sub></p>
+
 ### 5. Stop and clean up
 
 Stop the box when you are done (`jadebox stop`, or the box tab) — you keep the disks and weights, and pay nothing
