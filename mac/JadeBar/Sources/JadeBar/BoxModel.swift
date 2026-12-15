@@ -168,7 +168,9 @@ final class BoxModel: ObservableObject {
     }
 
     /// Save the draft as the Keychain token. Invalid input shows the row error and keeps the
-    /// draft; success clears the draft and the editor and refreshes the status.
+    /// draft; success clears the draft and the editor and sets the status directly — the CLI
+    /// verifies the save by private readback, so "saved" is certain without a second lookup
+    /// (loadHfTokenStatus would be a no-op here: its cache guard sees the old status).
     func saveHfToken() {
         let token = hfTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else {
@@ -186,7 +188,8 @@ final class BoxModel: ObservableObject {
             if out?.code == 0 {
                 hfTokenDraft = ""
                 editingHfToken = false
-                await self.loadHfTokenStatus()
+                hfTokenStatus = "saved"
+                hfTokenUnavailable = false
             } else {
                 hfTokenError = out?.stderrTail ?? "Could not save to Keychain"
             }
@@ -200,7 +203,11 @@ final class BoxModel: ObservableObject {
             let out = try? await Self.run(jadebox, ["set-hf-token", "--clear"])
             if out?.code == 0 {
                 confirmForgetHf = false
-                await self.loadHfTokenStatus()
+                // Set the status directly: the clear is idempotent and verified by the CLI, and
+                // loadHfTokenStatus would be a no-op (its cache guard sees the old "saved").
+                // Reset the Machines consent so a stale choice cannot offer a dead token.
+                hfTokenStatus = "none"
+                strataTokenChoice.reset()
             } else {
                 hfTokenError = out?.stderrTail ?? "Could not access Keychain"
             }
