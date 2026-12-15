@@ -108,6 +108,8 @@ free, the box waits in line — and you can leave the line (`jadebox cancel`).
 These numbers are one no-queue run on a jade GPU that already had CUDA 13.2; on a box without it, setup also
 installs the CUDA 13 toolkit first (`box/bootstrap.sh`), which adds a few minutes.
 
+<p align="center"><img src="design/jadebar-setup-timeline.png" width="640" alt="First-time setup timeline: create box 4 s, upload setup 6 s, join tailnet 11 s, build jade 1 min 30 s, download 36 GB weights 4 min, convert weights 1 min 10 s, health check 10 s — about 7 minutes total"><br><sub>The whole first-time setup, step by step: about 7 minutes from create to a serving box.</sub></p>
+
 Later starts are back in about a minute: the weights are already on disk and jade and Tailscale start at boot.
 
 <p align="center"><img src="design/jadebar-panel-setup.png" width="340" alt="JadeBar box tab during setup: downloading weights progress"><br><sub>Setup progress while the box installs and downloads weights.</sub></p>
