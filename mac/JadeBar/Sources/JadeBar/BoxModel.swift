@@ -104,6 +104,23 @@ final class BoxModel: ObservableObject {
     @Published var confirmDeleteBox: String?   // Machines tab: the row asking to delete
     @Published var editingKey = false
     @Published var keyDraft = ""
+
+    // MARK: Hugging Face token (Models tab)
+
+    /// Whether a Hugging Face token is saved: nil until checked, "saved" or "none".
+    @Published var hfTokenStatus: String?
+    /// The Models tab's inline token editor is open.
+    @Published var editingHfToken = false
+    /// Draft token text (transient view state only; never written to disk).
+    @Published var hfTokenDraft = ""
+    /// The "Forget token?" inline confirmation.
+    @Published var confirmForgetHf = false
+    /// Inline error under the Hugging Face row (invalid input, Keychain failure).
+    @Published var hfTokenError: String?
+    /// Status lookup failed ("Keychain unavailable"): the row shows Retry instead of a state.
+    @Published var hfTokenUnavailable = false
+    /// The Machines tab's pending "Use Hugging Face token" choice for a Strata GPU row.
+    @Published var strataTokenChoice = StrataTokenChoice()
     /// Box omp should point at once its endpoint is up (set when toggled on before that).
     @Published var ompBox = UserDefaults.standard.string(forKey: "ompBox") {
         didSet { UserDefaults.standard.set(ompBox, forKey: "ompBox") }
@@ -125,6 +142,84 @@ final class BoxModel: ObservableObject {
             }
             await refresh()
         }
+    }
+
+    // MARK: Hugging Face token actions
+
+    /// Whether a saved token should make the Machines tab offer the Strata consent checkbox.
+    var hfTokenSaved: Bool { hfTokenStatus == "saved" }
+
+    /// Load the token status when the panel appears or a tab opens (not on every polling tick).
+    func loadHfTokenStatus() {
+        guard hfTokenStatus == nil || hfTokenUnavailable else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(jadebox, ["hf-token-status"])
+            if let out, out.code == 0 {
+                let s = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                hfTokenStatus = (s == "saved" || s == "none") ? s : nil
+                hfTokenUnavailable = false
+                hfTokenError = nil
+                if hfTokenStatus != "saved" { strataTokenChoice.reset() }
+            } else {
+                hfTokenUnavailable = true
+            }
+        }
+    }
+
+    /// Save the draft as the Keychain token. Invalid input shows the row error and keeps the
+    /// draft; success clears the draft and the editor and refreshes the status.
+    func saveHfToken() {
+        let token = hfTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            hfTokenError = "Enter a Hugging Face token starting with hf_."
+            return
+        }
+        guard token.range(of: "^hf_[A-Za-z0-9]+$", options: .regularExpression) != nil else {
+            hfTokenError = "Enter a Hugging Face token starting with hf_."
+            return
+        }
+        hfTokenError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(jadebox, ["set-hf-token", "--stdin"], input: token + "\n")
+            if out?.code == 0 {
+                hfTokenDraft = ""
+                editingHfToken = false
+                await self.loadHfTokenStatus()
+            } else {
+                hfTokenError = out?.stderrTail ?? "Could not save to Keychain"
+            }
+        }
+    }
+
+    /// Forget the saved token (inline confirm already passed). Subsequent creates are anonymous.
+    func forgetHfToken() {
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(jadebox, ["set-hf-token", "--clear"])
+            if out?.code == 0 {
+                confirmForgetHf = false
+                await self.loadHfTokenStatus()
+            } else {
+                hfTokenError = out?.stderrTail ?? "Could not access Keychain"
+            }
+        }
+    }
+
+    /// Machines tab: clicking a GPU row. With a saved token on a Strata GPU, the row asks for
+    /// consent inline instead of creating; otherwise the create happens as before (anonymous).
+    func requestCreate(gpu: String, runtime: String?) {
+        if hfTokenSaved, runtime == "strata" {
+            strataTokenChoice.present(for: gpu)
+            return
+        }
+        create(gpu: gpu)
+    }
+
+    /// Cancel the pending Strata consent choice (tab change, close, or opening another row).
+    func cancelStrataChoice() {
+        strataTokenChoice.reset()
     }
 
     /// Joins one box to the tailnet now: the saved key if there is one, else a browser login.
@@ -230,6 +325,11 @@ final class BoxModel: ObservableObject {
         previousPhase = .unknown; previousState = nil
         logLines = []
         confirmDelete = false
+        // A box switch never carries a pending token choice or draft into the new box's view.
+        strataTokenChoice.reset()
+        hfTokenDraft = ""
+        editingHfToken = false
+        confirmForgetHf = false
         Task { await refresh() }
     }
 
@@ -434,13 +534,17 @@ final class BoxModel: ObservableObject {
         }
     }
 
-    func create(gpu: String) {
+    func create(gpu: String, useHfToken: Bool = false) {
         let name = newName(gpu)
         showBoxes = false
         resumeTried.remove(name)
         loadDefaultModels()   // a create from the terminal may have changed the stored default
         var args = ["create", "--gpu", gpu, "--name", name]
         if let m = defaultModels[gpu], !m.isEmpty { args += ["--model", m] }
+        // The consent rule lives in strataTokenArguments (Core.swift): only an explicit Strata
+        // opt-in appends the flag, so a stray create never carries the token.
+        let runtime = gpus.first { $0.gpu == gpu }?.runtime
+        args += strataTokenArguments(runtime: runtime, optedIn: useHfToken)
         perform("Creating", args, box: name)
         selected = name
     }
@@ -570,11 +674,16 @@ final class BoxModel: ObservableObject {
                                 input: String? = nil,
                                 onLine: (@Sendable (String) -> Void)? = nil) async throws -> Output {
         let polling = args.contains("status") || args.contains("ls") || args.contains("gpus") || args.contains("key-kind")
-        if !polling { AppLog.write("$ jadebox \(args.joined(separator: " "))") }
+        // Credential commands never log their input or stderr: a Keychain failure must not put a
+        // secret (or a Keychain echo) into ~/Library/Logs/JadeBar.log.
+        let credential = args.contains("set-authkey") || args.contains("set-hf-token")
+        if !polling && !credential { AppLog.write("$ jadebox \(args.joined(separator: " "))") }
         do {
             let out = try await runProcess(exe, args, input: input, onLine: onLine)
-            if !polling || (out.code != 0 && AppLog.due(args.first { !$0.hasPrefix("-") } ?? "")) {
+            if !polling, !credential {
                 AppLog.write("  exit \(out.code)\(out.stderrTail.map { ": " + $0 } ?? "")  [jadebox \(args.joined(separator: " "))]")
+            } else if credential, out.code != 0, AppLog.due(args.first { !$0.hasPrefix("-") } ?? "") {
+                AppLog.write("  exit \(out.code)  [jadebox \(args.first { !$0.hasPrefix("-") } ?? "?")]")
             }
             return out
         } catch {

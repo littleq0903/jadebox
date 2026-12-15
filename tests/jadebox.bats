@@ -1,49 +1,17 @@
 #!/usr/bin/env bats
 # Tests for bin/jadebox that need no GPU box, no instabox account and no network:
-# a scratch HOME plus stubbed `instabox` (and `security`, where a command would otherwise
-# touch the real Keychain). Every case must stay fast: no real bootstrap, no real tailscale.
+# a scratch HOME plus stubbed `instabox` and `security` (tests/stubs.sh, shared with
+# tests/coverage.sh). Every case must stay fast: no real bootstrap, no real tailscale,
+# no real Keychain.
 
 REPO=$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)
 
 setup() {
     HOME=$(mktemp -d)
     export HOME
-    mkdir -p "$HOME/bin" "$HOME/.ssh"
-    # An SSH key so `create` gets past its SSH_PUBKEY check.
-    ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" -q
-
-    cat >"$HOME/bin/instabox" <<'STUB'
-#!/usr/bin/env bash
-# Stub for the instabox CLI. Behaviours the tests rely on:
-#   get NAME   -> JSON for names starting with "live" (a box instabox has), else exit 1
-#   ls         -> the "live" boxes
-#   exec       -> "Running" for the in-box tailscale probe, empty otherwise
-#   gpu queue  -> an empty queue
-#   everything else -> success, nothing
-case "${1:-}" in
-    get)
-        case "${2:-}" in
-            live-*) printf '{"name":"%s","state":"running","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}\n' "$2"; exit 0 ;;
-            *) exit 1 ;;
-        esac ;;
-    ls)
-        printf '[{"name":"live-1","state":"running","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}]\n' ;;
-    exec)
-        case "$*" in
-            *BackendState*) printf 'Running\n' ;;
-            *) exit 0 ;;
-        esac ;;
-    gpu) printf '{"entries":[]}\n' ;;
-    *) exit 0 ;;
-esac
-STUB
-    chmod +x "$HOME/bin/instabox"
-    # `security` must never reach the real Keychain in tests.
-    cat >"$HOME/bin/security" <<'STUB'
-#!/usr/bin/env bash
-exit 1
-STUB
-    chmod +x "$HOME/bin/security"
+    # shellcheck source=/dev/null
+    . "$REPO/tests/stubs.sh"
+    setup_stubs
     export PATH="$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
@@ -70,6 +38,247 @@ teardown() {
     [ "$(jq -r '.[] | select(.gpu == "rtx5090") | .hourlyUSD' <<<"$output")" = "1.10" ]
     # contextTokens is a number where set, null where not (jade rows have one; keep the shape check loose).
     [ "$(jq -r '.[] | select(.gpu == "rtx4090") | .contextTokens' <<<"$output")" = "262144" ]
+}
+
+# --- hf-token-status / set-hf-token -------------------------------------------
+
+@test "hf-token-status reports none when no token is saved" {
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -eq 0 ]
+    [ "$output" = "none" ]
+}
+
+@test "set-hf-token --stdin saves a valid token and status reports saved" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"saved"* ]]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -eq 0 ]
+    [ "$output" = "saved" ]
+}
+
+@test "set-hf-token --stdin trims surrounding whitespace" {
+    run bash -c "printf '  hf_FakeTestOnly1  \n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "saved" ]
+    grep -q "huggingface-token|hf_FakeTestOnly1" "$HOME/.stub-keychain"
+}
+
+@test "set-hf-token --stdin replaces a saved token" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run bash -c "printf 'hf_FakeTestOnly2\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "saved" ]
+    grep -q "huggingface-token|hf_FakeTestOnly2" "$HOME/.stub-keychain"
+    ! grep -q "hf_FakeTestOnly1" "$HOME/.stub-keychain"
+}
+
+@test "set-hf-token --clear removes the token and status reports none" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" set-hf-token --clear
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed"* ]]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "none" ]
+}
+
+@test "set-hf-token --clear with no token saved succeeds" {
+    run "$REPO/bin/jadebox" set-hf-token --clear
+    [ "$status" -eq 0 ]
+}
+
+@test "set-hf-token rejects an empty input without saving" {
+    run bash -c "printf '' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hf_"* ]]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "none" ]
+}
+
+@test "set-hf-token rejects a malformed token without saving" {
+    run bash -c "printf 'not-a-token\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hf_"* ]]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "none" ]
+}
+
+@test "set-hf-token rejects multiline input without saving" {
+    run bash -c "printf 'hf_FakeTestOnly1\nhf_FakeTestOnly2\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -ne 0 ]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "none" ]
+}
+
+@test "set-hf-token keeps a saved token when a replacement is invalid" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run bash -c "printf 'garbage\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -ne 0 ]
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "saved" ]
+    grep -q "huggingface-token|hf_FakeTestOnly1" "$HOME/.stub-keychain"
+}
+
+@test "a locked Keychain fails loudly instead of reporting none" {
+    export STUB_SECURITY_FAIL=1
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Keychain"* ]]
+}
+
+@test "a locked Keychain on save fails without replacing the saved token" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_SECURITY_FAIL=1
+    run bash -c "printf 'hf_FakeTestOnly2\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -ne 0 ]
+    grep -q "huggingface-token|hf_FakeTestOnly1" "$HOME/.stub-keychain"
+}
+
+@test "set-hf-token --stdin does not echo the token" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"hf_FakeTestOnly1"* ]]
+}
+
+@test "a Keychain failure echoing a secret is not passed through" {
+    export STUB_SECURITY_FAIL=1 STUB_SECURITY_ECHO_SECRET=1
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -ne 0 ]
+    [[ "$output" != *"hf_FakeTestOnly1"* ]]
+}
+
+@test "set-hf-token usage without arguments" {
+    run "$REPO/bin/jadebox" set-hf-token
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"usage"* ]]
+}
+
+# --- create --use-hf-token -----------------------------------------------------
+
+@test "create rejects --use-hf-token on a jade GPU" {
+    run "$REPO/bin/jadebox" create --gpu rtx5090 --name demo --use-hf-token
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"only available for Strata"* ]]
+}
+
+@test "create with --use-hf-token and no saved token fails before creating" {
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Save a Hugging Face token"* ]]
+    [ ! -f "$HOME/.config/instabox-llm/demo.json" ]
+}
+
+@test "create --use-hf-token on strata records useHfToken and delivers the token" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_BOOTSTRAP_ARGS="$HOME/exec-args.log"
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .useHfToken "$HOME/.config/instabox-llm/demo.json")" = "true" ]
+    # The token was delivered through the FIFO handoff: one stdin exec with the dd write.
+    grep -q "dd of=" "$HOME/exec-args.log"
+    # The background job got the FIFO directory as its second argument.
+    grep -q "bootstrap.sh strata '/tmp/jadebox-hf.AAAAAAAAAA'" "$HOME/exec-args.log"
+    # The token itself never appears in the exec argv log.
+    ! grep -q "hf_FakeTestOnly1" "$HOME/exec-args.log"
+    # No token in state, box.env or the action log.
+    ! grep -rq "hf_FakeTestOnly1" "$HOME/.config/instabox-llm/" 2>/dev/null
+}
+
+@test "create without --use-hf-token never reads or delivers a token" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_BOOTSTRAP_ARGS="$HOME/exec-args.log"
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.useHfToken // "false"' "$HOME/.config/instabox-llm/demo.json")" = "false" ]
+    ! grep -q "dd of=" "$HOME/exec-args.log"
+    ! grep -q "bootstrap.sh strata '/tmp/jadebox-hf" "$HOME/exec-args.log"
+}
+
+@test "a second box does not inherit the first box's consent" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo2
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .useHfToken "$HOME/.config/instabox-llm/demo.json")" = "true" ]
+    [ "$(jq -r '.useHfToken // "false"' "$HOME/.config/instabox-llm/demo2.json")" = "false" ]
+}
+
+@test "a failed delivery cleans up the FIFO and reports retry with resume" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_HF_DELIVER_FAIL=1
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Strata token delivery failed"* ]]
+    [ "$(jq -r .phase "$HOME/.config/instabox-llm/demo.json")" = "failed" ]
+}
+
+@test "provision pushes strata-auth.sh alongside the bootstrap" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_PUSH_LOG="$HOME/push-log.txt"
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -eq 0 ]
+    # The pushed payload must include strata-auth.sh, or the box's bootstrap fails with
+    # "strata-auth.sh missing" and the token delivery stalls.
+    grep -q "strata-auth.sh" "$HOME/push-log.txt"
+    grep -q "bootstrap.sh" "$HOME/push-log.txt"
+}
+
+@test "set-hf-token leaks no token under bash -x" {
+    # The token must never appear in a trace: not in the assignment, the validation, the
+    # Keychain write, or the readback comparison. Tracing is disabled in the caller for the
+    # whole secret lifetime.
+    printf 'hf_FakeLeakTest123\n' >"$HOME/tok.txt"
+    local trace="$HOME/trace.txt"
+    bash -x "$REPO/bin/jadebox" set-hf-token -f "$HOME/tok.txt" 2>"$trace"
+    ! grep -qi "FakeLeakTest" "$trace"
+    # The token was actually saved.
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -eq 0 ]
+    [ "$output" = "saved" ]
+}
+
+@test "hf-token-status leaks no token under bash -x" {
+    printf 'hf_FakeLeakTest456\n' >"$HOME/tok.txt"
+    run bash -c "printf 'hf_FakeLeakTest456\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    local trace="$HOME/trace2.txt"
+    bash -x "$REPO/bin/jadebox" hf-token-status 2>"$trace"
+    ! grep -qi "FakeLeakTest" "$trace"
+    # Status prints only saved/none.
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "saved" ]
+}
+
+@test "a null jobId from the background job fails the create" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_JOB_NULL=1
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"could not start the setup job"* ]]
+    [ "$(jq -r .phase "$HOME/.config/instabox-llm/demo.json")" = "failed" ]
+}
+
+@test "resume of an opted-in box with no token fails before starting it" {
+    # The box must exist remotely (the stub knows live-* names) for resume to get past its
+    # existence check and reach the token preflight.
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","useHfToken":true,"phase":"failed"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo resume
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Save a Hugging Face token"* ]]
 }
 
 # --- status -------------------------------------------------------------------
@@ -211,4 +420,194 @@ teardown() {
 @test "usage documents create --model" {
     run "$REPO/bin/jadebox" help 2>&1 || true
     [[ "$output" == *"--model"* ]]
+}
+
+@test "usage documents the hf-token commands" {
+    run "$REPO/bin/jadebox" help 2>&1 || true
+    [[ "$output" == *"set-hf-token"* ]]
+    [[ "$output" == *"hf-token-status"* ]]
+    [[ "$output" == *"--use-hf-token"* ]]
+}
+
+# --- strata-auth.sh (box-side helpers) ------------------------------------------
+
+@test "hf_read_fifo reads a token and cleans up the FIFO and directory" {
+    local dir="$HOME/hf-test-dir"
+    mkdir -p "$dir"
+    mkfifo "$dir/input"
+    # shellcheck source=/dev/null
+    . "$REPO/box/strata-auth.sh"
+    # Hold the FIFO open with a writer that closes after writing, so cat sees the line then EOF.
+    (
+        exec 3>"$dir/input"
+        printf 'hf_FakeTestOnly1\n' >&3
+        exec 3>&-
+    ) &
+    local wpid=$!
+    local tok
+    tok=$(hf_read_fifo "$dir")
+    wait "$wpid" 2>/dev/null || true
+    [ "$tok" = "hf_FakeTestOnly1" ]
+    [ ! -e "$dir/input" ]
+    [ ! -d "$dir" ]
+}
+
+@test "hf_read_fifo rejects a directory that is not a FIFO handoff" {
+    # shellcheck source=/dev/null
+    . "$REPO/box/strata-auth.sh"
+    run hf_read_fifo /tmp/not-a-jadebox-dir
+    [ "$status" -ne 0 ]
+}
+
+@test "hf_read_fifo fails on a missing input FIFO" {
+    local dir="$HOME/hf-test-dir2"
+    mkdir -p "$dir"   # no input FIFO at all
+    # shellcheck source=/dev/null
+    . "$REPO/box/strata-auth.sh"
+    run hf_read_fifo "$dir"
+    [ "$status" -ne 0 ]
+    [ ! -d "$dir" ] || true   # a missing FIFO is not cleaned up; the directory stays
+}
+
+@test "strata_auth_setup fails when the bundle lacks the authenticated-setup support" {
+    # A mock Terminal tree without setup.py: the install-only path must fail closed.
+    local fake="$HOME/fake-strata"
+    mkdir -p "$fake/bin"
+    printf '#!/bin/sh\nexit 0\n' >"$fake/bin/strata"
+    chmod +x "$fake/bin/strata"
+    # shellcheck source=/dev/null
+    . "$REPO/box/strata-auth.sh"
+    run strata_auth_setup hf_FakeTestOnly1 "$fake/bin/strata" qwen4-35b-a3b Balanced 262144
+    [ "$status" -ne 0 ]
+}
+
+@test "phase_strata leaks no token under bash -x" {
+    # The box-side path: a FIFO handoff feeds phase_strata, which reads the token, runs the
+    # install-only download, and clears it. Tracing must stay off for the whole secret
+    # lifetime — the assignment, the presence check, and the strata_auth_setup call.
+    local dir="$HOME/hf-phase-strata" src="$HOME/fake-strata3/src"
+    mkdir -p "$dir" "$src/bin" "$src/strata_cli/launch" "$src/strata_control" "$src/models"
+    mkfifo "$dir/input"
+    # The mock strata exits 42 on `launch` — after the install-only download has already run —
+    # so bootstrap.sh's set -e ends the script right there, before the wait_health poll.
+    cat >"$src/bin/strata" <<'SH'
+#!/bin/sh
+case "${1:-}" in
+    launch) exit 42 ;;
+    *) exit 0 ;;
+esac
+SH
+    chmod +x "$src/bin/strata"
+    cat >"$src/setup.py" <<'PY'
+import os, sys
+assert os.environ.get("HF_TOKEN", "").startswith("hf_"), "HF_TOKEN missing"
+assert os.environ.get("STRATA_CONTROL_INSTALL") == "1", "STRATA_CONTROL_INSTALL missing"
+assert "--no-start" in sys.argv, "--no-start missing"
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "downloaded"), "w").write("ok")
+PY
+    : >"$src/strata_cli/__init__.py"
+    : >"$src/strata_cli/launch/__init__.py"
+    cat >"$src/strata_cli/launch/catalog.py" <<'PY'
+import os
+class Catalog:
+    @property
+    def root(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "models")
+PY
+    : >"$src/strata_control/__init__.py"
+    cat >"$src/strata_control/transfer.py" <<'PY'
+import os
+def hf_auth_headers(headers, url):
+    tok = os.environ.get("HF_TOKEN")
+    if tok and "huggingface.co" in url:
+        return {**headers, "Authorization": f"Bearer {tok}"}
+    return dict(headers)
+PY
+    # Write the token into the FIFO, then run the real phase_strata under tracing with a mock
+    # strata on PATH. The token must never appear in the trace. The mock strata exits 42 on
+    # `launch` (after the download), so the script ends there via set -e — no polling, no killing.
+    local trace="$HOME/phase-trace.txt"
+    (
+        exec 3>"$dir/input"
+        printf 'hf_FakePhaseLeak789\n' >&3
+        exec 3>&-
+    ) &
+    local wpid=$!
+    # Run bootstrap.sh strata with the mock strata first on PATH so `command -v strata` finds it.
+    # box.env is required by the script; provide a minimal one.
+    mkdir -p "$HOME/boxrun"
+    cp "$REPO/box/bootstrap.sh" "$REPO/box/strata-auth.sh" "$HOME/boxrun/"
+    cat >"$HOME/boxrun/box.env" <<ENV
+MODEL_ID=qwen4-35b-a3b
+STRATA_FAMILY=qwen4-35b-a3b
+STRATA_BUILD=Balanced
+QWEN4_MAX_CTX=262144
+JADE_PORT=8080
+JADE_MODEL_ID=qwen4-35b-a3b
+STRATA_INSTALL=https://example.invalid/install.sh
+ENV
+    # phase_strata calls strata launch and the boot service; stub those out by making the mock
+    # strata a no-op and skipping the systemd/tailscale tails via a fake systemctl/tailscale.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/systemctl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/tailscale"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/sudo"
+    chmod +x "$HOME/fakebin/systemctl" "$HOME/fakebin/tailscale" "$HOME/fakebin/sudo"
+    # Run synchronously: the script exits 42 when the mock strata's launch fails, which happens
+    # after the download. The exec >(tee ...) process substitution can keep the pipe open past
+    # the script's exit, so bound the wait with timeout but never kill anything globally.
+    local rc=0
+    PATH="$HOME/fakebin:$src/bin:$PATH" timeout 30 bash -x "$HOME/boxrun/bootstrap.sh" strata "$dir" \
+        >"$HOME/phase-out.txt" 2>"$trace" || rc=$?
+    wait "$wpid" 2>/dev/null || true
+    # The script ended exactly at the mock strata's launch failure (exit 42): not a timeout,
+    # not a hang, not an earlier error.
+    [ "$rc" -eq 42 ]
+    # The token must not appear anywhere in the trace or output.
+    ! grep -qi "FakePhaseLeak" "$trace"
+    ! grep -qi "FakePhaseLeak" "$HOME/phase-out.txt"
+    # The download actually happened with the token.
+    [ -f "$src/models/downloaded" ]
+}
+
+@test "strata_auth_setup succeeds with a mock bundle that supports authenticated setup" {
+    local fake="$HOME/fake-strata2" src="$HOME/fake-strata2/src"
+    mkdir -p "$src/bin" "$src/strata_cli/launch" "$src/strata_control" "$src/models"
+    printf '#!/bin/sh\nexit 0\n' >"$src/bin/strata"
+    chmod +x "$src/bin/strata"
+    # readlink -f resolves to the real file, so bin/strata's parent's parent is $src.
+    cat >"$src/setup.py" <<'PY'
+import os, sys
+assert os.environ.get("HF_TOKEN", "").startswith("hf_"), "HF_TOKEN missing"
+assert os.environ.get("STRATA_CONTROL_INSTALL") == "1", "STRATA_CONTROL_INSTALL missing"
+assert "--no-start" in sys.argv, "--no-start missing"
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "downloaded"), "w").write("ok")
+PY
+    cat >"$src/strata_cli/__init__.py" <<'PY'
+PY
+    cat >"$src/strata_cli/launch/__init__.py" <<'PY'
+PY
+    cat >"$src/strata_cli/launch/catalog.py" <<'PY'
+import os
+class Catalog:
+    @property
+    def root(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "models")
+PY
+    cat >"$src/strata_control/__init__.py" <<'PY'
+PY
+    cat >"$src/strata_control/transfer.py" <<'PY'
+import os
+def hf_auth_headers(headers, url):
+    tok = os.environ.get("HF_TOKEN")
+    if tok and "huggingface.co" in url:
+        return {**headers, "Authorization": f"Bearer {tok}"}
+    return dict(headers)
+PY
+    # shellcheck source=/dev/null
+    . "$REPO/box/strata-auth.sh"
+    # strata_auth_setup sets PYTHONPATH itself from the bundle's src; run it directly.
+    run strata_auth_setup hf_FakeTestOnly1 "$src/bin/strata" qwen4-35b-a3b Balanced 262144
+    [ "$status" -eq 0 ]
+    [ -f "$src/models/downloaded" ]
 }

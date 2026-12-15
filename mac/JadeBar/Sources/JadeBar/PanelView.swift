@@ -60,10 +60,10 @@ struct PanelView: View {
 
     private var tabs: some View {
         HStack(spacing: 12) {
-            tab(model.selected ?? "Box", on: !machinesTab && !modelsTab) { model.showBoxes = false; model.showModels = false }
+            tab(model.selected ?? "Box", on: !machinesTab && !modelsTab) { model.showBoxes = false; model.showModels = false; model.cancelStrataChoice() }
                 .disabled(model.boxes.isEmpty && model.busyByBox.isEmpty)
-            tab("Machines", on: machinesTab) { model.showBoxes = true; model.showModels = false }
-            tab("Models", on: modelsTab) { model.showModels = true }
+            tab("Machines", on: machinesTab) { model.showBoxes = true; model.showModels = false; model.loadHfTokenStatus() }
+            tab("Models", on: modelsTab) { model.showModels = true; model.loadHfTokenStatus() }
             Spacer()
             if model.runningUSDPerHour > 0 {
                 Text(String(format: "$%.2f/h", model.runningUSDPerHour))
@@ -105,20 +105,59 @@ struct PanelView: View {
             }
             tailscaleRow
             ForEach(model.gpus) { g in
-                RowButton(selected: false) { model.create(gpu: g.gpu) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Theme.startText).frame(width: 7)
-                        Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
-                        Text(g.vram).font(.system(size: 11)).foregroundStyle(Theme.detail)
-                        Spacer(minLength: 8)
-                        Text(g.runtime ?? "jade").font(.system(size: 11)).foregroundStyle(Theme.detail)
-                        Text(String(format: "$%.2f/h", g.hourlyUSD))
-                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
-                            .frame(width: 48, alignment: .trailing)
+                if model.strataTokenChoice.pending && model.strataTokenChoice.gpu == g.gpu {
+                    strataConsentRow(g)
+                } else {
+                    RowButton(selected: false) { model.requestCreate(gpu: g.gpu, runtime: g.runtime) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Theme.startText).frame(width: 7)
+                            Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                            Text(g.vram).font(.system(size: 11)).foregroundStyle(Theme.detail)
+                            Spacer(minLength: 8)
+                            Text(g.runtime ?? "jade").font(.system(size: 11)).foregroundStyle(Theme.detail)
+                            Text(String(format: "$%.2f/h", g.hourlyUSD))
+                                .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+                                .frame(width: 48, alignment: .trailing)
+                        }
                     }
                 }
             }
+        }
+        .background(Color.black.opacity(0.12))
+    }
+
+    /// A Strata GPU row clicked while a token is saved: the inline consent before creating.
+    @ViewBuilder private func strataConsentRow(_ g: GpuOption) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Theme.label("Hugging Face").frame(width: 90, alignment: .leading)
+                Text(g.title).font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                Spacer(minLength: 8)
+                Text(String(format: "$%.2f/h", g.hourlyUSD))
+                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.detail)
+                    .frame(width: 48, alignment: .trailing)
+            }
+            .ruled(v: 10)
+            HStack(spacing: 8) {
+                Toggle("Use Hugging Face token", isOn: Binding(
+                    get: { model.strataTokenChoice.useHFToken },
+                    set: { model.strataTokenChoice.useHFToken = $0 }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.name)
+                Spacer(minLength: 8)
+                ConfirmButton(title: "Cancel", fill: .white.opacity(0.08), text: Theme.name) {
+                    model.cancelStrataChoice()
+                }
+                ConfirmButton(title: "Create", fill: Theme.ready.opacity(0.9), text: Theme.startText) {
+                    let optIn = model.strataTokenChoice.useHFToken
+                    model.strataTokenChoice.consume(gpu: g.gpu)
+                    model.create(gpu: g.gpu, useHfToken: optIn)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
         }
         .background(Color.black.opacity(0.12))
     }
@@ -154,6 +193,7 @@ struct PanelView: View {
     /// Default model per GPU; every later create on that GPU serves it (the Machines tab's GPU rows).
     private var models: some View {
         VStack(spacing: 0) {
+            hfTokenRow
             ForEach(model.gpus) { g in defaultModelRow(g) }
             if model.gpus.isEmpty {
                 Text("No GPUs known yet").font(.system(size: 12)).foregroundStyle(Theme.detail)
@@ -167,6 +207,117 @@ struct PanelView: View {
             }
         }
         .background(Color.black.opacity(0.12))
+    }
+
+    /// The Hugging Face token row: optional, Strata downloads only. Never shows the token itself.
+    @ViewBuilder private var hfTokenRow: some View {
+        if model.confirmForgetHf {
+            HStack(spacing: 8) {
+                Text("Forget token?").font(.system(size: 11.5)).foregroundStyle(Theme.stopText)
+                Spacer()
+                ConfirmButton(title: "Cancel", fill: .white.opacity(0.08), text: Theme.name) {
+                    model.confirmForgetHf = false
+                }
+                ConfirmButton(title: "Forget", fill: Theme.danger, text: Color(hex: 0x160A09)) {
+                    model.confirmForgetHf = false
+                    model.forgetHfToken()
+                }
+            }
+            .ruled(v: 10)
+        } else if model.editingHfToken {
+            HStack(spacing: 8) {
+                Theme.label("Hugging Face").frame(width: 90, alignment: .leading)
+                SecureField("hf_…", text: $model.hfTokenDraft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.fieldValue)
+                    .onSubmit { model.saveHfToken() }
+                GlyphButton(icon: "checkmark", tint: Theme.ready) { model.saveHfToken() }
+                    .disabled(model.hfTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Save token")
+                    .help("Save")
+                GlyphButton(icon: "xmark") {
+                    model.editingHfToken = false
+                    model.hfTokenDraft = ""
+                    model.hfTokenError = nil
+                }
+                .accessibilityLabel("Cancel")
+                .help("Cancel")
+            }
+            .ruled(v: 8)
+            if let err = model.hfTokenError {
+                Text(err).font(.system(size: 11)).foregroundStyle(Theme.stopText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+            }
+        } else if model.hfTokenUnavailable {
+            HStack(spacing: 8) {
+                Theme.label("Hugging Face").frame(width: 90, alignment: .leading)
+                Text("Keychain unavailable").font(.system(size: 12.5)).foregroundStyle(Theme.stopText)
+                Spacer(minLength: 8)
+                GlyphButton(icon: "arrow.clockwise") { model.loadHfTokenStatus() }
+                    .accessibilityLabel("Retry")
+                    .help("Retry")
+            }
+            .ruled(v: 8)
+        } else {
+            HStack(spacing: 8) {
+                Theme.label("Hugging Face").frame(width: 90, alignment: .leading)
+                switch model.hfTokenStatus {
+                case nil:
+                    Text("Checking…").font(.system(size: 12.5)).foregroundStyle(Theme.detail)
+                case "saved":
+                    Text("Saved in Keychain").font(.system(size: 12.5)).foregroundStyle(Theme.fieldValue)
+                    Spacer(minLength: 8)
+                    GlyphButton(icon: "pencil") {
+                        model.editingHfToken = true
+                        model.hfTokenDraft = ""
+                        model.hfTokenError = nil
+                    }
+                    .accessibilityLabel("Replace token")
+                    .help("Replace")
+                    GlyphButton(icon: "trash") { model.confirmForgetHf = true }
+                        .accessibilityLabel("Forget token")
+                        .help("Forget")
+                default:
+                    Text("Add token").font(.system(size: 12.5)).foregroundStyle(Theme.detail)
+                    Spacer(minLength: 8)
+                    GlyphButton(icon: "plus") {
+                        model.editingHfToken = true
+                        model.hfTokenDraft = ""
+                        model.hfTokenError = nil
+                    }
+                    .accessibilityLabel("Add token")
+                    .help("Add token")
+                }
+            }
+            .ruled(v: 8)
+            if let err = model.hfTokenError {
+                Text(err).font(.system(size: 11)).foregroundStyle(Theme.stopText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+            }
+        }
+        Text("Optional · Strata downloads only")
+            .font(.system(size: 10.5)).foregroundStyle(Theme.detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Theme.rule.frame(height: 1) }
+        HStack(spacing: 8) {
+            Button {
+                if let u = URL(string: "https://huggingface.co/settings/tokens") { NSWorkspace.shared.open(u) }
+            } label: {
+                Text("Get a read token")
+                    .font(.system(size: 11)).foregroundStyle(Theme.detail)
+                    .underline()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 8)
+        }
+        .ruled(v: 8)
     }
 
     /// One GPU's default model: the stored choice, else the id this GPU's runtime derives. Click to change.

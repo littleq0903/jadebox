@@ -115,6 +115,55 @@ provisioning() {
 
 authkey() { security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$KEYCHAIN_ACCOUNT" -w 2>/dev/null; }
 
+# Hugging Face access token, one per Mac user, saved only for Strata downloads. Like authkey(),
+# it lives in the Keychain under its own account, and is never written to config, state or box.env.
+HF_KEYCHAIN_ACCOUNT=huggingface-token
+# Read the saved token; "" when none. exit 44 (errSecItemNotFound) means none; any other failure
+# is a Keychain denial and surfaces as "Could not access Keychain.", never as "no token".
+hf_token() {
+    local out rc=0
+    out=$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$HF_KEYCHAIN_ACCOUNT" -w 2>&1) || rc=$?
+    case "$rc" in
+        0) printf '%s' "$out" ;;
+        44) ;;
+        *) die "Could not access Keychain." ;;
+    esac
+}
+
+# Whether a token is saved, without reading its value. exit 44 (errSecItemNotFound) means none;
+# any other failure is a Keychain denial and must surface, never read as "none".
+hf_token_exists() {
+    local rc=0
+    security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$HF_KEYCHAIN_ACCOUNT" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        44) return 1 ;;
+        *) die "Could not access Keychain." ;;
+    esac
+}
+
+# Read one nonempty line from stdin or a file, trimmed. The caller MUST disable tracing before
+# calling this and keep it disabled until all token use ends: a subshell's set +x is too late —
+# the parent's assignment trace (tok=$(...)) fires before the subshell can guard.
+hf_token_from_input() {
+    local val input=${1:+$1}
+    if [ -n "$input" ]; then
+        val=$(cat -- "$input") || die "could not read $input"
+    else
+        val=$(cat) || die "could not read stdin"
+    fi
+    [ -n "$val" ] || return 0
+    case "$val" in
+        *$'\n'*) return 0 ;; # only one line was allowed
+    esac
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val%"${val##*[![:space:]]}"}
+    case "$val" in
+        *$'\n'*) return 0 ;;
+    esac
+    printf '%s' "$val"
+}
+
 box_json() { instabox get "$BOX_NAME" --json 2>/dev/null; }
 
 cmd_set_authkey() {
@@ -140,6 +189,57 @@ cmd_set_authkey() {
         authkey) say "Tailscale auth key saved" ;;
         *) die "saved value is not a Tailscale key" ;;
     esac
+}
+
+# set-hf-token: save, replace or forget the Hugging Face access token. The token is read on stdin
+# (never argv, echoed, or logged) and validated as hf_<alnum> before it reaches the Keychain.
+# No command reads the saved token back: hf-token-status reports only "saved" or "none".
+cmd_set_hf_token() {
+    case "${1:-}" in
+    --clear)
+        # Absent (exit 44) succeeds; any other failure is a Keychain denial and must not pass.
+        local rc=0
+        security delete-generic-password -s "$KEYCHAIN_SERVICE" -a "$HF_KEYCHAIN_ACCOUNT" >/dev/null 2>&1 || rc=$?
+        [ "$rc" = 0 ] || [ "$rc" = 44 ] || die "Could not access Keychain."
+        say "Hugging Face token removed: boxes download without it"
+        return ;;
+    --stdin|-f)
+        local file=${2:-}
+        [ "$1" = -f ] && { [ -n "$file" ] || die "usage: set-hf-token -f FILE (tests)"; }
+        # Disable tracing in the caller before any token assignment: a subshell's set +x is too
+        # late — the parent's assignment trace (tok=$(...)) fires before the subshell can guard.
+        # The readback comparison also stays inside the guard so neither value is ever traced.
+        local xon=0 tok saved prc=0 ok=0
+        case $- in *x*) xon=1 ;; esac
+        set +x
+        tok=$(hf_token_from_input ${file:+"$file"})
+        if [ -n "$tok" ]; then
+            case "$tok" in
+                hf_[A-Za-z0-9]*)
+                    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$HF_KEYCHAIN_ACCOUNT" "$tok" |
+                        security -i >/dev/null 2>&1
+                    prc=$?
+                    # Verify by private readback: the saved value must equal what was submitted.
+                    saved=$(hf_token)
+                    [ "$saved" = "$tok" ] && ok=1
+                    ;;
+            esac
+        fi
+        [ $xon = 1 ] && set -x
+        unset tok saved
+        [ $prc = 0 ] || die "could not save to Keychain"
+        [ $ok = 1 ] || die "could not save to Keychain"
+        say "Hugging Face token saved"
+        ;;
+    *)
+        say "usage: jadebox set-hf-token --stdin | --clear" ;;
+    esac
+}
+
+# hf-token-status: "saved" or "none", never the token. A Keychain failure exits nonzero.
+# Uses hf_token_exists (no -w flag) so the token value never reaches stdout or a trace.
+cmd_hf_token_status() {
+    if hf_token_exists; then echo saved; else echo none; fi
 }
 
 # none | authkey | oauth (the value itself is never printed)
@@ -276,13 +376,14 @@ free_name() { # gpu runtime
 }
 
 cmd_create() {
-    local gpu=$DEFAULT_GPU name="" runtime="" model=""
+    local gpu=$DEFAULT_GPU name="" runtime="" model="" usehf=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --gpu) gpu=$2; shift 2 ;;
             --name) name=$2; shift 2 ;;
             --runtime) runtime=$2; shift 2 ;;
             --model) model=$2; shift 2 ;;
+            --use-hf-token) usehf=1; shift ;;
             *) die "create: unknown option $1" ;;
         esac
     done
@@ -295,6 +396,11 @@ cmd_create() {
         jade) [ "$native" = jade ] || die "jade runs only on the RTX 5090 and RTX PRO 6000 (--runtime strata on $gpu)" ;;
         *) die "runtime: jade or strata" ;;
     esac
+    if [ "$usehf" = 1 ]; then
+        [ "$runtime" = strata ] || die "Hugging Face tokens are only available for Strata."
+        # Preflight before spending money on the box: a locked or missing token must fail here, not after create.
+        hf_token_exists || die "Save a Hugging Face token in Models, then retry."
+    fi
     [ -f "$SSH_PUBKEY" ] || die "no SSH public key at $SSH_PUBKEY"
     [ -n "$name" ] || name=$(free_name "$gpu" "$runtime")
     instabox get "$name" --json >/dev/null 2>&1 && die "$name already exists"
@@ -304,6 +410,7 @@ cmd_create() {
     state_set gpu "$gpu"
     state_set runtime "$runtime"
     [ -n "$model" ] && { state_set modelId "$model"; set_default_model "$gpu" "$model"; }
+    [ "$usehf" = 1 ] && state_set useHfToken true
     select_box "$name"
     state_set phase creating
     state_set createPid $$
@@ -322,6 +429,10 @@ cmd_create() {
 cmd_resume() {
     box_json >/dev/null || die "$BOX_NAME does not exist"
     provisioning && die "setup of $BOX_NAME is already running"
+    # The box keeps the create's token choice, and the credential must still be there before we start it.
+    if [ "$(state_get useHfToken)" = true ]; then
+        hf_token_exists || die "Save a Hugging Face token in Models, then retry."
+    fi
     state_set createPid $$
     if [ "$(box_json | jq -r '.queue.state // empty')" = queued ]; then
         say "$BOX_NAME is waiting in line for a GPU"
@@ -331,12 +442,41 @@ cmd_resume() {
     provision
 }
 
+# Write the Hugging Face token into the private FIFO a provisioned box allocated, once. Only the
+# caller's opted-in Strata box gets here; the value never appears in argv or logs.
+#   hf_fifo_write DIR  -> write the token from the Keychain into DIR/input
+hf_fifo_write() {
+    local dir=$1
+    local xon=0 tok
+    case $- in *x*) xon=1 ;; esac
+    set +x
+    tok=$(hf_token)
+    if [ -z "$tok" ]; then
+        [ $xon = 1 ] && set -x
+        echo "no Hugging Face token to deliver" >&2
+        return 1
+    fi
+    # Producer: one line through a pipe, so a failed delivery fails the pipeline, not just the write.
+    # macOS has no timeout(1): fall back to instabox's own --timeout bound.
+    local tmo=()
+    command -v timeout >/dev/null 2>&1 && tmo=(timeout 45)
+    command -v gtimeout >/dev/null 2>&1 && [ ${#tmo[@]} -eq 0 ] && tmo=(gtimeout 45)
+    {
+        printf '%s\n' "$tok"
+    } | "${tmo[@]+"${tmo[@]}"}" instabox exec "$BOX_NAME" --stdin --timeout 45 -- \
+        "test -p '$dir/input' && timeout 30 dd of='$dir/input' conv=nocreat,notrunc status=none" >/dev/null 2>&1
+    local prc=$?
+    [ $xon = 1 ] && set -x
+    unset tok
+    return $prc
+}
+
 # Steps after the box runs. Each one is safe to repeat.
 provision() {
     local tmp; tmp=$(mktemp -d)
     CLEANUP_DIR=$tmp
     mkdir "$tmp/jadebox"
-    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$tmp/jadebox/"
+    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$ROOT/box/strata-auth.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
     # The id the box answers as: MODEL_ID already carries a stored choice; jade reads it as JADE_MODEL_ID.
     [ "$RUNTIME" = jade ] && JADE_MODEL_ID=$MODEL_ID
@@ -365,9 +505,50 @@ provision() {
 
     if [ "$RUNTIME" = strata ]; then say "starting Strata setup in the background ($STRATA_BUILD download + first load)"
     else say "starting jade setup in the background (build + ~37 GB download + first load)"; fi
+
+    # An opted-in Strata box gets its Hugging Face token through a private FIFO: after the tailnet
+    # join, allocate the channel, start the background job with its path, then pipe the token in
+    # once. The bootstrap reads the FIFO before any slow step, so nothing else can block the write.
+    local hfdir=""
+    if [ "$RUNTIME" = strata ] && [ "$(state_get useHfToken)" = true ]; then
+        local out dir
+        if out=$(instabox exec "$BOX_NAME" --timeout 45 -- \
+            'dir=$(mktemp -d /tmp/jadebox-hf.XXXXXXXXXX) && mkfifo -m 600 "$dir/input" && printf "%s\n" "$dir"' 2>/dev/null); then
+            dir=${out%%$'\n'*}
+            case "$dir" in
+                /tmp/jadebox-hf.[A-Za-z0-9]*)
+                    local n=${dir#/tmp/jadebox-hf.}
+                    [ ${#n} -eq 10 ] || die "bad token directory from the box"
+                    hfdir=$dir ;;
+                *) die "bad token directory from the box" ;;
+            esac
+        else
+            die "could not allocate a token channel on $BOX_NAME"
+        fi
+    fi
+
     local job
-    job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME" | jq -r .jobId) ||
+    # Require a non-empty jobId: jq -er fails on null/empty, so a malformed response is caught here.
+    job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME${hfdir:+ '$hfdir'}" | jq -er '.jobId // empty') || {
+        [ -n "$hfdir" ] && {
+            instabox exec "$BOX_NAME" --timeout 20 -- \
+                "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true
+            state_set phase failed
+            state_set createPid ""
+            die "Strata token delivery failed. Retry with jadebox resume."
+        }
         die "could not start the setup job"
+    }
+    if [ -n "$hfdir" ]; then
+        say "delivering the Hugging Face token to $BOX_NAME"
+        hf_fifo_write "$hfdir" || {
+            instabox exec "$BOX_NAME" --timeout 20 -- \
+                "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true
+            state_set phase failed
+            state_set createPid ""
+            die "Strata token delivery failed. Retry with jadebox resume."
+        }
+    fi
     state_set setupJob "$job"
     state_set phase setup
     state_set createPid ""
@@ -787,7 +968,9 @@ usage() {
     cat >&2 <<EOF
 usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else the newest)
   set-authkey [--stdin|--clear]  Tailscale auth key or OAuth client secret in Keychain (none: browser login)
-  create [--gpu G] [--runtime R] [--name N] [--model M]  new box on GPU G (jadebox gpus), R: jade or strata, M: model id (default: derived)
+  set-hf-token --stdin | --clear  Hugging Face token in Keychain for Strata downloads (--clear removes it)
+  hf-token-status                 saved or none (never the token)
+  create [--gpu G] [--runtime R] [--name N] [--model M] [--use-hf-token]  new box on GPU G (jadebox gpus), R: jade or strata, M: model id (default: derived), --use-hf-token: Strata downloads with the saved token
   ls [--json]        boxes this Mac knows, * marks the default
   use NAME           make NAME the default box
   gpus               GPUs, runtime and price
@@ -830,6 +1013,8 @@ esac
 
 case "${1:-}" in
     set-authkey) shift; cmd_set_authkey "$@" ;;
+    set-hf-token) shift; cmd_set_hf_token "$@" ;;
+    hf-token-status) cmd_hf_token_status ;;
     key-kind) key_kind ;;
     create) shift; cmd_create "$@" ;;
     resume) cmd_resume ;;
