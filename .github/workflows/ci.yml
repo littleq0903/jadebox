@@ -48,11 +48,15 @@ jobs:
         working-directory: mac/JadeBar
         run: |
           BIN=$(swift build -c debug --show-bin-path)/JadeBar
-          xcrun llvm-cov report "$BIN" \
-            -instr-profile=.build/out/Products/Debug/codecov/default.profdata
+          # The profdata location varies by toolchain and platform; find it instead of
+          # hardcoding the path (it is not always .build/out/Products/Debug/codecov/).
+          PROFDATA=$(find .build -name 'default.profdata' -path '*codecov*' | head -1)
+          [ -n "$PROFDATA" ] || { echo "no coverage profile data found" >&2; exit 1; }
+          xcrun llvm-cov report "$BIN" -instr-profile="$PROFDATA"
+          echo "PROFDATA=$PROFDATA" >> "$GITHUB_ENV"
 
       - name: upload coverage
         uses: actions/upload-artifact@v4
         with:
           name: swift-coverage
-          path: mac/JadeBar/.build/out/Products/Debug/codecov/default.profdata
+          path: ${{ env.PROFDATA }}

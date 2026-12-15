@@ -271,4 +271,4 @@ CI runs the same checks on every push and pull request (`.github/workflows/ci.ym
 
 ## License
 
-[MIT](LICENSE) © 2026 Colin Su
+[MIT](LICENSE) © 2026 Colin Su# CI smoke test
