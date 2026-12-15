@@ -168,6 +168,8 @@ stub_security() {
                 case "$line" in
                     add-generic-password*)
                         # The piped command is one line: drop the command name, then parse options.
+                        # Word splitting is intended here: $line is a command with arguments.
+                        # shellcheck disable=SC2086
                         set -- $line
                         shift   # drop "add-generic-password"
                         while [ $# -gt 0 ]; do
