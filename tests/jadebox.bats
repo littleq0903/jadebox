@@ -223,6 +223,28 @@ teardown() {
     [ "$(jq -r .phase "$HOME/.config/instabox-llm/demo.json")" = "failed" ]
 }
 
+@test "provision pushes strata-auth.sh alongside the bootstrap" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_PUSH_LOG="$HOME/push-log.txt"
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -eq 0 ]
+    # The pushed payload must include strata-auth.sh, or the box's bootstrap fails with
+    # "strata-auth.sh missing" and the token delivery stalls.
+    grep -q "strata-auth.sh" "$HOME/push-log.txt"
+    grep -q "bootstrap.sh" "$HOME/push-log.txt"
+}
+
+@test "a null jobId from the background job fails the create" {
+    run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    export STUB_JOB_NULL=1
+    run "$REPO/bin/jadebox" create --gpu rtx4090 --name demo --use-hf-token
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"could not start the setup job"* ]]
+    [ "$(jq -r .phase "$HOME/.config/instabox-llm/demo.json")" = "failed" ]
+}
+
 @test "resume of an opted-in box with no token fails before starting it" {
     # The box must exist remotely (the stub knows live-* names) for resume to get past its
     # existence check and reach the token preflight.

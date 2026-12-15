@@ -473,7 +473,7 @@ provision() {
     local tmp; tmp=$(mktemp -d)
     CLEANUP_DIR=$tmp
     mkdir "$tmp/jadebox"
-    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$tmp/jadebox/"
+    cp "$ROOT/box/bootstrap.sh" "$ROOT/box/idle-stop.sh" "$ROOT/box/services.sh" "$ROOT/box/strata-auth.sh" "$tmp/jadebox/"
     cp "$SSH_PUBKEY" "$tmp/jadebox/authorized_key.pub"
     # The id the box answers as: MODEL_ID already carries a stored choice; jade reads it as JADE_MODEL_ID.
     [ "$RUNTIME" = jade ] && JADE_MODEL_ID=$MODEL_ID
@@ -525,7 +525,8 @@ provision() {
     fi
 
     local job
-    job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME${hfdir:+ '$hfdir'}" | jq -r .jobId) || {
+    # Require a non-empty jobId: jq -er fails on null/empty, so a malformed response is caught here.
+    job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME${hfdir:+ '$hfdir'}" | jq -er '.jobId // empty') || {
         [ -n "$hfdir" ] && {
             instabox exec "$BOX_NAME" --timeout 20 -- \
                 "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true

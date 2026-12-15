@@ -19,7 +19,9 @@ setup_stubs() {
     # Test-only behaviours, gated on env vars the tests set:
     #   STUB_HF_ALLOC_FAIL=1   -> the token-FIFO allocation exec fails (no directory is printed)
     #   STUB_HF_DELIVER_FAIL=1 -> the FIFO write exec fails after the allocation succeeded
+    #   STUB_JOB_NULL=1        -> the background job returns {"jobId":null} (malformed response)
     #   STUB_BOOTSTRAP_ARGS    -> when set, every exec appends its argv to this file (assertions)
+    #   STUB_PUSH_LOG          -> when set, `push` appends the payload's file names to this file
     # The stubs source this file by absolute path so they work regardless of cwd or HOME.
     local self; self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
     cat >"$HOME/bin/instabox" <<STUB
@@ -75,10 +77,20 @@ stub_instabox() {
                     # must never appear in a log, a file, or an argv.
                     cat >/dev/null 2>&1 || true ;;
                 *--background*)
-                    printf '{"jobId":"stub-job-1"}\n' ;;
+                    if [ "${STUB_JOB_NULL:-0}" = 1 ]; then
+                        printf '{"jobId":null}\n'
+                    else
+                        printf '{"jobId":"stub-job-1"}\n'
+                    fi ;;
                 *) exit 0 ;;
             esac ;;
         gpu) printf '{"entries":[]}\n' ;;
+        push)
+            # instabox push NAME PAYLOAD_DIR REMOTE: $3 is the payload directory.
+            if [ -n "${STUB_PUSH_LOG:-}" ]; then
+                [ -d "${3:-}" ] && (cd "$3" && ls) >>"$STUB_PUSH_LOG"
+            fi
+            exit 0 ;;
         *) exit 0 ;;
     esac
 }
