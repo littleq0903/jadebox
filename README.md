@@ -91,6 +91,13 @@ button for a running box that is not.
 
 ### 3. Create a box
 
+```mermaid
+flowchart LR
+    A["1 · jadebox create<br/><i>pick a GPU</i>"] --> B["2 · box provisions<br/><i>first time: ~20–40 min<br/>later starts: ~1 min</i>"]
+    B --> C["3 · jadebox omp<br/><i>becomes your agent's<br/>default model</i>"]
+    C --> D["4 · omp just works<br/><i>no base URL, no key,<br/>no config to touch</i>"]
+```
+
 Click **Create** (or `bin/jadebox create`). Pick the GPU; the Models tab sets which model id new boxes serve
 (default: the one the GPU's runtime derives). The first setup takes roughly 20–40 minutes once a GPU is assigned:
 the box installs the CUDA 13 toolkit and Tailscale, trusts your SSH key, builds jade, downloads ~37 GB of pinned,
