@@ -235,6 +235,32 @@ teardown() {
     grep -q "bootstrap.sh" "$HOME/push-log.txt"
 }
 
+@test "set-hf-token leaks no token under bash -x" {
+    # The token must never appear in a trace: not in the assignment, the validation, the
+    # Keychain write, or the readback comparison. Tracing is disabled in the caller for the
+    # whole secret lifetime.
+    printf 'hf_FakeLeakTest123\n' >"$HOME/tok.txt"
+    local trace="$HOME/trace.txt"
+    bash -x "$REPO/bin/jadebox" set-hf-token -f "$HOME/tok.txt" 2>"$trace"
+    ! grep -qi "FakeLeakTest" "$trace"
+    # The token was actually saved.
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$status" -eq 0 ]
+    [ "$output" = "saved" ]
+}
+
+@test "hf-token-status leaks no token under bash -x" {
+    printf 'hf_FakeLeakTest456\n' >"$HOME/tok.txt"
+    run bash -c "printf 'hf_FakeLeakTest456\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
+    [ "$status" -eq 0 ]
+    local trace="$HOME/trace2.txt"
+    bash -x "$REPO/bin/jadebox" hf-token-status 2>"$trace"
+    ! grep -qi "FakeLeakTest" "$trace"
+    # Status prints only saved/none.
+    run "$REPO/bin/jadebox" hf-token-status
+    [ "$output" = "saved" ]
+}
+
 @test "a null jobId from the background job fails the create" {
     run bash -c "printf 'hf_FakeTestOnly1\n' | '$REPO/bin/jadebox' set-hf-token --stdin"
     [ "$status" -eq 0 ]

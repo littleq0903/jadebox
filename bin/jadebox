@@ -142,19 +142,16 @@ hf_token_exists() {
     esac
 }
 
-# One nonempty line of input (stdin, or -f FILE for tests), trimmed; "" when none or extra input.
-# Tracing is off while a token is in a variable, so it never reaches the action log; tracing is
-# restored afterwards only if it was on (the coverage replay runs under bash -x).
+# Read one nonempty line from stdin or a file, trimmed. The caller MUST disable tracing before
+# calling this and keep it disabled until all token use ends: a subshell's set +x is too late —
+# the parent's assignment trace (tok=$(...)) fires before the subshell can guard.
 hf_token_from_input() {
-    local xon=0 val input=${1:+$1}
-    case $- in *x*) xon=1 ;; esac
-    set +x
+    local val input=${1:+$1}
     if [ -n "$input" ]; then
         val=$(cat -- "$input") || die "could not read $input"
     else
         val=$(cat) || die "could not read stdin"
     fi
-    [ $xon = 1 ] && set -x
     [ -n "$val" ] || return 0
     case "$val" in
         *$'\n'*) return 0 ;; # only one line was allowed
@@ -207,25 +204,31 @@ cmd_set_hf_token() {
         say "Hugging Face token removed: boxes download without it"
         return ;;
     --stdin|-f)
-        local tok file=${2:-}
+        local file=${2:-}
         [ "$1" = -f ] && { [ -n "$file" ] || die "usage: set-hf-token -f FILE (tests)"; }
-        tok=$(hf_token_from_input ${file:+"$file"})
-        [ -n "$tok" ] || die "Enter a Hugging Face token starting with hf_."
-        case "$tok" in
-            hf_[A-Za-z0-9]*) ;;
-            *) die "Enter a Hugging Face token starting with hf_." ;;
-        esac
-        local xon=0
+        # Disable tracing in the caller before any token assignment: a subshell's set +x is too
+        # late — the parent's assignment trace (tok=$(...)) fires before the subshell can guard.
+        # The readback comparison also stays inside the guard so neither value is ever traced.
+        local xon=0 tok saved prc=0 ok=0
         case $- in *x*) xon=1 ;; esac
         set +x
-        printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$HF_KEYCHAIN_ACCOUNT" "$tok" |
-            security -i >/dev/null 2>&1
-        local prc=$?
+        tok=$(hf_token_from_input ${file:+"$file"})
+        if [ -n "$tok" ]; then
+            case "$tok" in
+                hf_[A-Za-z0-9]*)
+                    printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$HF_KEYCHAIN_ACCOUNT" "$tok" |
+                        security -i >/dev/null 2>&1
+                    prc=$?
+                    # Verify by private readback: the saved value must equal what was submitted.
+                    saved=$(hf_token)
+                    [ "$saved" = "$tok" ] && ok=1
+                    ;;
+            esac
+        fi
         [ $xon = 1 ] && set -x
+        unset tok saved
         [ $prc = 0 ] || die "could not save to Keychain"
-        # Verify by private readback: the saved value must equal what was submitted.
-        local saved; saved=$(hf_token)
-        [ "$saved" = "$tok" ] || die "could not save to Keychain"
+        [ $ok = 1 ] || die "could not save to Keychain"
         say "Hugging Face token saved"
         ;;
     *)
@@ -234,9 +237,9 @@ cmd_set_hf_token() {
 }
 
 # hf-token-status: "saved" or "none", never the token. A Keychain failure exits nonzero.
+# Uses hf_token_exists (no -w flag) so the token value never reaches stdout or a trace.
 cmd_hf_token_status() {
-    local tok; tok=$(hf_token) || die "Could not access Keychain."
-    if [ -n "$tok" ]; then echo saved; else echo none; fi
+    if hf_token_exists; then echo saved; else echo none; fi
 }
 
 # none | authkey | oauth (the value itself is never printed)
