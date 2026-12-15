@@ -56,6 +56,15 @@ only calls the CLI.
   5 quota, 75 retryable), `--json` on every command, `exec --background` + `jobs`,
   `--stdin` for secrets. When a command fails, branch on the exit code, not message text.
 
+## Changelog
+
+- After **every commit**, update `CHANGELOG.md`: add the change under
+  `## [Unreleased]` (or a new dated version section once tagged), in the
+  Keep a Changelog style — one line per user-visible change, grouped
+  Added / Changed / Fixed / Removed, with the commit short hash. Commit the
+  changelog update together with (or immediately after) the change it
+  describes. Docs-only commits that change nothing user-visible may skip it.
+
 ## Checks (run before handing off a change)
 
 ```sh

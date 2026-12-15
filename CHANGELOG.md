@@ -1,0 +1,102 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/); versions follow
+[Semantic Versioning](https://semver.org/). Dates are UTC commit dates.
+
+## [Unreleased]
+
+### Added
+
+- Menu bar queue awareness: while a box waits for a GPU, the menu bar label shows
+  its place in line (`#N in line`) whatever the chosen metric; a new *Queue
+  Position* menu bar metric shows only that. A box entering the queued phase
+  plays one chime (gated by the Sounds toggle), silent when the app launched
+  with the box already queued. (`f97698e`, 2026-12-15)
+
+### Changed
+
+- README title is now *JadeBox - instabox-llm*. (`0e02ab8`, 2026-12-14)
+- README session GIF caption notes it is recorded at 1x speed, no speedup.
+  (`ae7a130`, 2026-12-14)
+
+### Added
+
+- `AGENTS.md`: orientation for AI agents — layout, box bootstrap flow, systemd
+  vs gVisor split, instabox CLI contract, checks, and open-source
+  confidentiality rules. (`.gitignore` also excludes diag reports and coverage
+  output.) (`15f08ba`, 2026-12-15)
+
+## 0.1.0 - 2026-12-14
+
+First public release: JadeBox (repo `instabox-llm`) — a thin open-source layer
+on Instabox that serves Qwen4-35B-A3B as a private OpenAI-compatible endpoint.
+
+### Added
+
+- **First working version**: `jadebox` CLI (`bin/jadebox`) creates an Instabox
+  RTX 5090 box, runs [jade](https://github.com/c4pt0r/jade) on it, joins it to
+  the user's tailnet, and serves an OpenAI-compatible endpoint;
+  `box/bootstrap.sh` provisions the box; `box/idle-stop.sh` powers an idle box
+  off; the **JadeBar** macOS menu bar app controls everything. (`fedea82`)
+- JadeBar: Tailscale auth key field and an **omp default** switch. (`cf41de7`)
+- Tailscale join without a pasted auth key (OAuth client / browser login).
+  (`7ee594d`)
+- JadeBar: sound effects for box running, ready, stopped and failed, with a
+  Sounds toggle. (`6044713`)
+- Open-source README and MIT license. (`ce02dc8`)
+- JadeBar redesign (Juice direction 3): dark panel theme, *Powered by
+  Instabox* footer, dashboard link; Instabox brand assets. (`8d8ba2d`)
+- Design QA renders of JadeBar states (`--snapshot`). (`bc1dd90`)
+- **Several boxes at once**: GPU choice per box, queue cancel
+  (`jadebox cancel`), `--gpu` selection; Machines tab groundwork. (`21b6952`)
+- **Every Instabox GPU served** via [Strata](https://github.com/Niko1221/Strata)
+  (RTX 4090, L4, T4, A100, H100) plus jade on RTX 5090 / PRO 6000; Machines
+  tab with every box's status, uptime, cost and tailnet state. (`8eef033`)
+- **Logs for debugging**: jadebox action log, box bootstrap log, `jadebox
+  diag`, and a logs view in JadeBar. (`1e70329`)
+- Brand: jadebox logo (Juice option 2), menu bar mark and app icon. (`e9a518f`)
+- JadeBar: panel stays under the menu bar when it shrinks. (`2eefa98`)
+- **Boxes without systemd** (Instabox gVisor GPU templates): `box/services.sh`
+  supervisor started by the `data-init.d` hook; bootstrap detects the split.
+  (`efb7170`)
+- JadeBar: Tailscale Connect button and menu bar metrics (session cost, cost
+  per hour, decode speed). (`d86c777`)
+- JadeBar: logs drawer with a real height; panel pin follows the system's
+  placement. (`2b8965c`)
+- JadeBar: logs as their own page with Back. (`4baf2f4`)
+- `jadebox`: reads Instabox's job list shape so a finished setup shows Ready.
+  (`ec017ba`)
+- Measured setup-run doc for the first jade-on-PRO-6000 run. (`c961d89`)
+- **Tailscale status row** and per-box *Join tailnet* in the Machines tab;
+  `jadebox tailscale`, `tailscale-box`, `tailscale-up`. (`6a467a3`)
+- JadeBar: stable panel height across tabs; TopPin re-anchors on real moves.
+  (`9c5c87e`)
+- **Test suite and tooling**: `tests/jadebox.bats` (18 CLI tests with stubbed
+  instabox), `tests/coverage.sh` (bash line coverage via `bash -x` replay),
+  `JadeBarTests` (17 tests over pure logic in `Core.swift`), and an
+  on-demand CI workflow (shellcheck, bats, coverage, swift build/test). Also
+  fixes `cmd_ls` current-box capture and `forget_box` default re-pointing.
+  (`7717359`)
+- CI: swift job runs on macos-15 (macos-14 image retired). (`2750d24`)
+- README: JadeBar panel screenshots (Box, Machines, Models tabs + setup
+  progress), framed on rounded cards. (`49870b8`, `9157b91`)
+- README: 4-step user-flow diagram (create → provision → omp → works).
+  (`824f6e1`)
+- README: first-time setup timeline image and gantt-style chart; corrected
+  setup timings to the measured ~7 min (CUDA caveat noted). (`33a40a6`,
+  `2d0304b`, `7e159de`, `662ed4c`)
+- README: live omp-session GIF example (Qwen4-35B-A3B on jade-pro6000,
+  RTX PRO 6000, 1M context), recorded at 1x. (`2c27952`, `ae7a130`)
+
+### Changed
+
+- README: user-flow rewrite; *What is InstaBox?* section; documents the Models
+  tab (per-GPU default model id, `default-models.json`), the tailnet status
+  row and per-box Join, and the new CLI commands. (`7ef7c6c`)
+- `--snapshot` preview uses placeholder account values instead of a real one.
+  (`a208112`)
+- `.gitignore`: local overrides, credentials, build output, backups, local
+  `.omp/` agent config. (`ddcfe9b`, `749557b`)
+
+[Unreleased]: https://github.com/littleq0903/jadebox/compare/0.1.0...HEAD
