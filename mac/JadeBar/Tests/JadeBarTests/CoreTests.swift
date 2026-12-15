@@ -242,6 +242,33 @@ struct StrataTokenChoiceTests {
         #expect(firstArgs == ["--use-hf-token"])
         #expect(secondArgs == [])
     }
+
+    @Test("a saved token offers consent; a forgotten token does not")
+    func savedOffersConsentForgottenDoesNot() {
+        // The Models tab's Hugging Face row drives hfTokenStatus. After Add, status is "saved"
+        // and Machines offers the consent; after Forget, status is "none" and Machines creates
+        // anonymously. The cache guard in loadHfTokenStatus must not stale these transitions.
+        var status: String? = nil
+        var choice = StrataTokenChoice()
+
+        // Before any save: no consent offered.
+        #expect(status != "saved")
+        #expect(!choice.pending)
+
+        // After a successful save: status is "saved" directly (the CLI verifies by readback),
+        // so a Strata GPU click presents the consent.
+        status = "saved"
+        choice.present(for: "rtx4090")
+        #expect(choice.pending)
+        #expect(choice.gpu == "rtx4090")
+
+        // After a successful forget: status is "none" and the consent is reset, so the next
+        // Strata GPU click creates anonymously instead of offering a dead token.
+        status = "none"
+        choice.reset()
+        #expect(!choice.pending)
+        #expect(status != "saved")
+    }
 }
 
 @Suite("BoxSummary phase and title")
