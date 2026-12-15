@@ -16,12 +16,19 @@ All notable changes to this project are documented here. The format follows
   the preset or the boot service. The Models tab grows a Hugging Face row (Add /
   Replace / Forget, inline confirmation, Keychain-unavailable retry); on Machines,
   clicking a Strata GPU row with a saved token asks for consent inline before
-  creating. (`584589a`, 2026-12-15)
+  creating. (`f4506c2`, 2026-12-15)
 - Menu bar queue awareness: while a box waits for a GPU, the menu bar label shows
   its place in line (`#N in line`) whatever the chosen metric; a new *Queue
   Position* menu bar metric shows only that. A box entering the queued phase
   plays one chime (gated by the Sounds toggle), silent when the app launched
   with the box already queued. (`f97698e`, 2026-12-15)
+
+### Fixed
+
+- JadeBar: the Hugging Face token row now updates immediately after Add and
+  Forget. Previously the status cache made both post-write refreshes no-ops, so
+  after Add the Machines tab still created anonymously (no consent offered) and
+  after Forget it still offered consent for a dead token. (`978bb65`, 2026-12-15)
 
 ### Changed
 
