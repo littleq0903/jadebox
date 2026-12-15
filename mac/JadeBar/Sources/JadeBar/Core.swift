@@ -1,0 +1,106 @@
+import Foundation
+
+// Pure logic with no AppKit/SwiftUI dependency, so a test target can compile and exercise it
+// without the menu bar app. Everything here is also used by BoxModel/PanelView/JadeBarApp.
+
+/// One row of `jadebox ls --json`.
+struct BoxSummary: Decodable, Equatable, Identifiable {
+    var box: String
+    var gpu: String
+    var gpuTitle: String
+    var state: String
+    var phase: String
+    var hourlyUSD: Double
+    var queuePosition: Int?
+    var runtime: String?
+    var uptimeSeconds: Int?
+    var sessionCostUSD: Double?
+    /// This box's tailnet state, from `jadebox tailscale-box`: null until the box exists.
+    var tailscale: BoxTailscale?
+    var id: String { box }
+}
+
+/// One box's tailnet state: is it on the tailnet, and which credential it joined with.
+struct BoxTailscale: Decodable, Equatable {
+    var state: String?    // instabox state: running, stopped, …
+    var online: Bool?     // online as a tailscale peer
+    var credential: String? // "none" | "authkey" | "oauth"
+}
+
+enum Phase: String {
+    case absent, queued, stopped, starting, setup, loading, ready, stopping, error, unknown
+
+    var isTransitional: Bool { [.queued, .starting, .setup, .loading, .stopping].contains(self) }
+    var isUp: Bool { [.setup, .loading, .ready].contains(self) }
+
+    var title: String {
+        switch self {
+        case .absent: "No box"
+        case .queued: "Waiting for GPU"
+        case .stopped: "Stopped"
+        case .starting: "Starting"
+        case .setup: "Setting up"
+        case .loading: "Loading model"
+        case .ready: "Ready"
+        case .stopping: "Stopping"
+        case .error: "Error"
+        case .unknown: "…"
+        }
+    }
+}
+
+enum MenuBarMetric: String, CaseIterable, Identifiable {
+    case none = "", sessionCost, hourly, decode
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: "Icon Only"
+        case .sessionCost: "Session Cost"
+        case .hourly: "Cost per Hour"
+        case .decode: "Decode Speed"
+        }
+    }
+}
+
+/// Keeps the last non-empty stderr line (instabox progress lines end in \r or \n).
+final class LineBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = ""
+    private(set) var last: String?
+
+    func append(_ s: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        pending += s
+        let parts = pending.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
+        pending = parts.last ?? ""
+        let line = parts.dropLast().map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
+        if let line {
+            last = line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+            return last
+        }
+        return nil
+    }
+}
+
+/// jade-5090, strata-4090, then jade-5090-2, -3, ... (the names jadebox picks).
+/// `runtime` is the GPU's runtime; `taken` the names already in use.
+func freeBoxName(gpu: String, runtime: String, taken: Set<String>) -> String {
+    let base = runtime + "-" + (gpu.hasPrefix("rtx") ? String(gpu.dropFirst(3)) : gpu)
+    var name = base, n = 1
+    while taken.contains(name) { n += 1; name = "\(base)-\(n)" }
+    return name
+}
+
+/// The phase a Machines-tab row shows for a box summary.
+func summaryPhase(_ b: BoxSummary) -> Phase {
+    b.phase == "running" ? .ready : Phase(rawValue: b.phase) ?? .unknown
+}
+
+/// The row title for a box summary: a queued box shows its place in line.
+func summaryTitle(_ b: BoxSummary) -> String {
+    switch b.phase {
+    case "running": return "Running"
+    case "queued": return b.queuePosition.map { "#\($0) in line" } ?? "In line"
+    default: return summaryPhase(b).title
+    }
+}

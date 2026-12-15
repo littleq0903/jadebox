@@ -346,17 +346,9 @@ struct PanelView: View {
 
     // MARK: box states
 
-    static func phase(of b: BoxSummary) -> Phase {
-        b.phase == "running" ? .ready : Phase(rawValue: b.phase) ?? .unknown
-    }
+    static func phase(of b: BoxSummary) -> Phase { summaryPhase(b) }
 
-    static func title(of b: BoxSummary) -> String {
-        switch b.phase {
-        case "running": return "Running"
-        case "queued": return b.queuePosition.map { "#\($0) in line" } ?? "In line"
-        default: return phase(of: b).title
-        }
-    }
+    static func title(of b: BoxSummary) -> String { summaryTitle(b) }
 
     // MARK: fields
 

@@ -407,8 +407,10 @@ cmd_delete() {
 forget_box() {
     rm -f "${STATE:?}"
     if [ "$(cat "$CURRENT_FILE" 2>/dev/null)" = "$BOX_NAME" ]; then
-        rm -f "${CURRENT_FILE:?}"
-        local next; next=$(state_boxes | head -1)
+        # Re-point the default at another box that still exists; never drop `current` outright,
+        # so a read (ls) cannot silently lose the box the user picked. default_box falls back
+        # to the newest state file when `current` names a box that is gone.
+        local next; next=$(state_boxes | grep -vx "$BOX_NAME" | head -1)
         [ -n "$next" ] && printf '%s\n' "$next" >"$CURRENT_FILE"
     fi
     return 0
@@ -464,7 +466,11 @@ cmd_gpus() {
 # Forgets boxes instabox no longer has (deleted, or their GPU queue timed out) unless a create is still running.
 cmd_ls() {
     local json=0; [ "${1:-}" = "--json" ] && json=1
-    local remote names name cur out="[]" r st phase q run
+    local remote names name curbox out="[]" r st phase q run
+    # Read the default before the loop: forget_box (a local box instabox no longer has) rewrites
+    # CURRENT_FILE, and the * marker must show the box the user picked, not a box found later.
+    # (Named curbox, not cur: state_set's own `local cur` would shadow it for the rest of the function.)
+    curbox=$(cat "$CURRENT_FILE" 2>/dev/null)
     remote=$(instabox ls --json 2>/dev/null) || remote="[]"
     names=$( { state_boxes; jq -r '.[] | select(.metadata.app == "instabox-llm") | .name' <<<"$remote"; } | sort -u)
     for name in $names; do
@@ -497,11 +503,10 @@ cmd_ls() {
                    hourlyUSD: ($hourly | tonumber), queuePosition: $q, uptimeSeconds: up,
                    sessionCostUSD: (up | if . == null then null else (. / 3600 * ($hourly | tonumber) * 100 | round / 100) end)}]' <<<"$out")
     done
-    cur=$(cat "$CURRENT_FILE" 2>/dev/null)
     if [ $json = 1 ]; then
-        jq -n --arg cur "$cur" --argjson boxes "$out" '{current: (if $cur == "" then null else $cur end), boxes: $boxes}'
+        jq -n --arg cur "$curbox" --argjson boxes "$out" '{current: (if $cur == "" then null else $cur end), boxes: $boxes}'
     else
-        jq -r --arg cur "$cur" '.[] | "\(if .box == $cur then "*" else " " end) \(.box)\t\(.gpuTitle)\t\(.phase)"' <<<"$out"
+        jq -r --arg cur "$curbox" '.[] | "\(if .box == $cur then "*" else " " end) \(.box)\t\(.gpuTitle)\t\(.phase)"' <<<"$out"
     fi
 }
 

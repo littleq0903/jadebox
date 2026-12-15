@@ -1,0 +1,55 @@
+name: CI
+
+# On-demand only for now: the macOS job runs on GitHub-hosted macos-14, which is costly.
+# Restore push/PR triggers when we move to a self-hosted instabox macOS runner.
+on:
+  workflow_dispatch:
+
+jobs:
+  shell:
+    name: shellcheck + bats + bash coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Install bats
+        run: sudo apt-get install -y bats
+
+      - name: shellcheck
+        run: shellcheck -x bin/jadebox box/*.sh mac/build.sh tests/coverage.sh
+
+      - name: bats
+        run: bats tests/jadebox.bats
+
+      - name: bash coverage
+        run: tests/coverage.sh
+
+  swift:
+    name: swift build + test + coverage
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: swift build
+        working-directory: mac/JadeBar
+        run: swift build
+
+      - name: swift test with coverage
+        working-directory: mac/JadeBar
+        run: swift test --enable-code-coverage
+
+      - name: coverage report
+        working-directory: mac/JadeBar
+        run: |
+          BIN=$(swift build -c debug --show-bin-path)/JadeBar
+          xcrun llvm-cov report "$BIN" \
+            -instr-profile=.build/out/Products/Debug/codecov/default.profdata
+
+      - name: upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-coverage
+          path: mac/JadeBar/.build/out/Products/Debug/codecov/default.profdata

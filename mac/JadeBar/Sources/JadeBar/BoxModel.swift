@@ -30,30 +30,6 @@ struct BoxStatus: Decodable, Equatable {
     var runtime: String?      // "jade" or "strata"
 }
 
-/// One row of `jadebox ls --json`.
-struct BoxSummary: Decodable, Equatable, Identifiable {
-    var box: String
-    var gpu: String
-    var gpuTitle: String
-    var state: String
-    var phase: String
-    var hourlyUSD: Double
-    var queuePosition: Int?
-    var runtime: String?
-    var uptimeSeconds: Int?
-    var sessionCostUSD: Double?
-    /// This box's tailnet state, from `jadebox tailscale-box`: null until the box exists.
-    var tailscale: BoxTailscale?
-    var id: String { box }
-}
-
-/// One box's tailnet state: is it on the tailnet, and which credential it joined with.
-struct BoxTailscale: Decodable, Equatable {
-    var state: String?    // instabox state: running, stopped, …
-    var online: Bool?     // online as a tailscale peer
-    var credential: String? // "none" | "authkey" | "oauth"
-}
-
 struct BoxList: Decodable {
     var current: String?
     var boxes: [BoxSummary]
@@ -83,27 +59,7 @@ struct GpuOption: Decodable, Equatable, Identifiable {
     var id: String { gpu }
 }
 
-enum Phase: String {
-    case absent, queued, stopped, starting, setup, loading, ready, stopping, error, unknown
-
-    var isTransitional: Bool { [.queued, .starting, .setup, .loading, .stopping].contains(self) }
-    var isUp: Bool { [.setup, .loading, .ready].contains(self) }
-
-    var title: String {
-        switch self {
-        case .absent: "No box"
-        case .queued: "Waiting for GPU"
-        case .stopped: "Stopped"
-        case .starting: "Starting"
-        case .setup: "Setting up"
-        case .loading: "Loading model"
-        case .ready: "Ready"
-        case .stopping: "Stopping"
-        case .error: "Error"
-        case .unknown: "…"
-        }
-    }
-
+extension Phase {
     var color: NSColor {
         switch self {
         case .ready: NSColor(Theme.ready)
@@ -285,11 +241,7 @@ final class BoxModel: ObservableObject {
     /// jade-5090, strata-4090, then -2, -3, ... (the same names jadebox picks).
     private func newName(_ gpu: String) -> String {
         let runtime = gpus.first { $0.gpu == gpu }?.runtime ?? "jade"
-        let base = runtime + "-" + (gpu.hasPrefix("rtx") ? String(gpu.dropFirst(3)) : gpu)
-        let taken = Set(boxes.map(\.box)).union(busyByBox.keys)
-        var name = base, n = 1
-        while taken.contains(name) { n += 1; name = "\(base)-\(n)" }
-        return name
+        return freeBoxName(gpu: gpu, runtime: runtime, taken: Set(boxes.map(\.box)).union(busyByBox.keys))
     }
 
     let jadebox: String
@@ -649,26 +601,6 @@ final class BoxModel: ObservableObject {
     }
 }
 
-/// Keeps the last non-empty stderr line (instabox progress lines end in \r or \n).
-final class LineBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var pending = ""
-    private(set) var last: String?
-
-    func append(_ s: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
-        pending += s
-        let parts = pending.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
-        pending = parts.last ?? ""
-        let line = parts.dropLast().map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
-        if let line {
-            last = line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
-            return last
-        }
-        return nil
-    }
-}
-
 /// ~/Library/Logs/JadeBar.log: every jadebox action JadeBar runs, its exit code and last message,
 /// and failures to run jadebox at all. Status polls are logged only when they fail, at most once a minute.
 enum AppLog {
@@ -698,15 +630,3 @@ enum AppLog {
     }
 }
 
-enum MenuBarMetric: String, CaseIterable, Identifiable {
-    case none = "", sessionCost, hourly, decode
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .none: "Icon Only"
-        case .sessionCost: "Session Cost"
-        case .hourly: "Cost per Hour"
-        case .decode: "Decode Speed"
-        }
-    }
-}

@@ -221,8 +221,16 @@ A stopped box costs only its 200 GiB disk, which a Pro plan's included storage c
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `shellcheck -x bin/jadebox box/*.sh mac/build.sh` and
-`swift build` in `mac/JadeBar` before sending a change.
+Issues and pull requests are welcome. Before sending a change:
+
+```sh
+shellcheck -x bin/jadebox box/*.sh mac/build.sh tests/coverage.sh   # lint
+bats tests/jadebox.bats                                              # CLI tests (brew install bats-core)
+tests/coverage.sh                                                   # bash line coverage for bin/jadebox
+cd mac/JadeBar && swift build && swift test                         # app build + tests
+```
+
+CI runs the same checks on every push and pull request (`.github/workflows/ci.yml`).
 
 ## Acknowledgements
 

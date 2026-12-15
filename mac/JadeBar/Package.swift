@@ -9,6 +9,12 @@ let package = Package(
             name: "JadeBar",
             path: "Sources/JadeBar",
             swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "JadeBarTests",
+            dependencies: ["JadeBar"],
+            path: "Tests/JadeBarTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]
 )
