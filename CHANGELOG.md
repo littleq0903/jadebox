@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Model providers: per-box switches to add the box's model to **omp** (as the
+  default model) and to **OpenBot** (standard app only, as a custom provider).
+  `jadebox omp` / `jadebox openbot` register; `omp off` / `openbot off` remove
+  only what JadeBox added, restoring the user's previous omp default when it
+  still points at our value and never touching another box's registration.
+  `jadebox status --json` reports each provider independently (`on`/`off`/
+  `error`/`absent` plus `ompDefault`); a corrupt or externally-edited app config
+  reads as `error` and never blocks status. The JadeBar panel replaces the old
+  *omp default* switch with a **Model providers** row: two independent switches,
+  pending toggles for boxes without an endpoint ("Waiting for endpoint"), a
+  warning icon prompting a settings review when a provider errors, and no
+  automatic retries. (pending hash, 2026-12-15)
 - Optional Hugging Face access token for Strata downloads. `jadebox set-hf-token
   --stdin` / `--clear` and `hf-token-status` save, replace and forget one token in
   the macOS Keychain (never in config, state, argv or logs). `jadebox create

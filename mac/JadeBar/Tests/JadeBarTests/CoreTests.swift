@@ -305,3 +305,169 @@ struct SummaryTests {
         #expect(summaryTitle(summary(phase: "error")) == "Error")
     }
 }
+
+@Suite("ProviderClient")
+struct ProviderClientTests {
+    @Test("both clients have titles, commands and stable ids")
+    func cases() {
+        #expect(ProviderClient.allCases == [.omp, .openbot])
+        #expect(ProviderClient.omp.title == "omp")
+        #expect(ProviderClient.openbot.title == "OpenBot")
+        #expect(ProviderClient.omp.command == "omp")
+        #expect(ProviderClient.openbot.command == "openbot")
+        for c in ProviderClient.allCases {
+            #expect(ProviderClient(rawValue: c.rawValue) == c)
+            #expect(!c.title.isEmpty)
+        }
+        #expect(ProviderClient(rawValue: "nope") == nil)
+    }
+}
+
+@Suite("ProviderToggleState")
+struct ProviderToggleStateTests {
+    private func st(_ box: String, _ state: String?, _ ep: String? = "https://x.example/v1") -> BoxStatusProviderState {
+        BoxStatusProviderState(box: box, state: state, endpoint: ep)
+    }
+
+    @Test("turning on with an endpoint runs the command immediately and clears the intent")
+    func onWithEndpoint() {
+        var s = ProviderToggleState()
+        let args = s.request(.omp, on: true, status: st("a", "off"))
+        #expect(args == ["omp"])
+        // The command is in flight, not pending: a failure must not be retried by `ready`.
+        #expect(s.intent[.omp] == nil)
+        #expect(s.ready(.omp, status: st("a", "off")) == nil)
+    }
+
+    @Test("a failed immediate on is not retried by ready")
+    func failedImmediateOnNotRetried() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off"))
+        s.start(.omp, box: "a")
+        // Command failed: CLI still reports off, endpoint present. ready must not re-fire.
+        #expect(s.ready(.omp, status: st("a", "off")) == nil)
+        #expect(s.intent[.omp] == nil)
+    }
+
+    @Test("turning on without an endpoint only records the intent")
+    func onWithoutEndpoint() {
+        var s = ProviderToggleState()
+        let args = s.request(.omp, on: true, status: st("a", "off", nil))
+        #expect(args == nil)
+        #expect(s.intent[.omp] == "a")
+        #expect(s.isWaiting(.omp, status: st("a", "off", nil)))
+    }
+
+    @Test("turning off while registered runs off; no endpoint needed")
+    func offRegistered() {
+        var s = ProviderToggleState()
+        let args = s.request(.openbot, on: false, status: st("a", "on", nil))
+        #expect(args == ["openbot", "off"])
+        #expect(s.intent[.openbot] == nil)
+    }
+
+    @Test("turning off while only pending cancels without a command")
+    func offPending() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        let args = s.request(.omp, on: false, status: st("a", "off", nil))
+        #expect(args == nil)
+        #expect(s.intent[.omp] == nil)
+    }
+
+    @Test("ready fires once when the endpoint appears, then clears the intent")
+    func readyOnce() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        // Still no endpoint: nothing runs.
+        #expect(s.ready(.omp, status: st("a", "off", nil)) == nil)
+        // Endpoint up: runs once.
+        #expect(s.ready(.omp, status: st("a", "off")) == ["omp"])
+        #expect(s.intent[.omp] == nil)
+        // A second ready does not re-run.
+        #expect(s.ready(.omp, status: st("a", "off")) == nil)
+    }
+
+    @Test("ready does not run for a different box than the intent")
+    func readyWrongBox() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        #expect(s.ready(.omp, status: st("b", "off")) == nil)
+        #expect(s.intent[.omp] == "a")
+    }
+
+    @Test("ready cancels the intent when the provider state is error or absent")
+    func readyCancelsOnError() {
+        var s = ProviderToggleState()
+        _ = s.request(.openbot, on: true, status: st("a", "off", nil))
+        #expect(s.ready(.openbot, status: st("a", "error")) == nil)
+        #expect(s.intent[.openbot] == nil)
+        var s2 = ProviderToggleState()
+        _ = s2.request(.openbot, on: true, status: st("a", "off", nil))
+        #expect(s2.ready(.openbot, status: st("a", "absent")) == nil)
+        #expect(s2.intent[.openbot] == nil)
+    }
+
+    @Test("the two clients are independent")
+    func independent() {
+        var s = ProviderToggleState()
+        let a = s.request(.omp, on: true, status: st("a", "off", nil))
+        let b = s.request(.openbot, on: true, status: st("a", "off", nil))
+        #expect(a == nil)
+        #expect(b == nil)
+        #expect(s.intent[.omp] == "a")
+        #expect(s.intent[.openbot] == "a")
+        // Running one does not block the other.
+        s.start(.omp, box: "a")
+        #expect(s.isBusy(.omp))
+        #expect(!s.isBusy(.openbot))
+        s.finish(.omp)
+        #expect(!s.isBusy(.omp))
+    }
+
+    @Test("a pending intent for another box is replaced by a new toggle")
+    func replaceIntent() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        _ = s.request(.omp, on: true, status: st("b", "off", nil))
+        #expect(s.intent[.omp] == "b")
+        // ready for the old box does nothing.
+        #expect(s.ready(.omp, status: st("a", "off")) == nil)
+    }
+
+    @Test("cancelIntents removes pending toggles for vanished boxes only")
+    func cancelRemoved() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        _ = s.request(.openbot, on: true, status: st("b", "off", nil))
+        s.cancelIntents(forRemovedBoxes: ["a"])
+        #expect(s.intent[.omp] == nil)
+        #expect(s.intent[.openbot] == "b")
+    }
+
+    @Test("isOn reflects the CLI state, the pending intent, or an in-flight on")
+    func isOn() {
+        var s = ProviderToggleState()
+        #expect(!s.isOn(.omp, status: st("a", "off")))
+        #expect(s.isOn(.omp, status: st("a", "on")))
+        _ = s.request(.omp, on: true, status: st("a", "off", nil))
+        #expect(s.isOn(.omp, status: st("a", "off", nil)))
+        // An immediate on clears the intent but keeps the switch on while in flight.
+        var s2 = ProviderToggleState()
+        _ = s2.request(.omp, on: true, status: st("a", "off"))
+        #expect(s2.intent[.omp] == nil)
+        s2.start(.omp, box: "a")
+        #expect(s2.isOn(.omp, status: st("a", "off")))
+        s2.finish(.omp)
+        #expect(!s2.isOn(.omp, status: st("a", "off")))
+    }
+
+    @Test("request bumps the sequence so stale replies are ignored")
+    func sequence() {
+        var s = ProviderToggleState()
+        _ = s.request(.omp, on: true, status: st("a", "off"))
+        let first = s.requestSeq[.omp] ?? 0
+        _ = s.request(.omp, on: false, status: st("a", "on"))
+        #expect((s.requestSeq[.omp] ?? 0) > first)
+    }
+}

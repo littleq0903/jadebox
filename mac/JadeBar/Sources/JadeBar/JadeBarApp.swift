@@ -7,6 +7,7 @@ struct JadeBarApp: App {
 
     init() {
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 {
+            BoxModel.isPreview = true
             Snapshot.render(to: CommandLine.arguments[i + 1])
             exit(0)
         }
@@ -117,6 +118,8 @@ enum Snapshot {
                              contextTokens: 1_048_576, hourlyUSD: 1.10, uptimeSeconds: 4320, sessionCostUSD: 1.32,
                              setupLine: nil, completionTokens: 1000, lastDecodeTps: 612, lastPrefillTps: 37200,
                              queue: 0, sshHost: nil, sshUser: nil, oomKills: 0, tsKey: "none", omp: "on",
+                             providers: BoxProviders(omp: ProviderState(state: "on", ompDefault: true),
+                                                     openbot: ProviderState(state: "off", ompDefault: nil)),
                              queuePosition: nil, runtime: "jade")
         var stopped = base; stopped.state = "stopped"; stopped.phase = "stopped"; stopped.endpoint = nil
         stopped.uptimeSeconds = nil; stopped.sessionCostUSD = nil
@@ -142,13 +145,33 @@ enum Snapshot {
                    BoxSummary(box: "jade-pro6000", gpu: "pro6000", gpuTitle: "RTX PRO 6000", state: "stopped",
                               phase: "queued", hourlyUSD: 3.19, queuePosition: 2, runtime: "jade")]
         let one = [two[0]]
+        // Provider-row variants: both on, only OpenBot, only omp, conflict (error), waiting.
+        var bothOn = base
+        bothOn.providers = BoxProviders(omp: ProviderState(state: "on", ompDefault: true),
+                                        openbot: ProviderState(state: "on", ompDefault: nil))
+        var onlyOpenBot = base
+        onlyOpenBot.providers = BoxProviders(omp: ProviderState(state: "off", ompDefault: false),
+                                             openbot: ProviderState(state: "on", ompDefault: nil))
+        var onlyOmp = base
+        onlyOmp.providers = BoxProviders(omp: ProviderState(state: "on", ompDefault: false),
+                                         openbot: ProviderState(state: "off", ompDefault: nil))
+        var conflict = base
+        conflict.providers = BoxProviders(omp: ProviderState(state: "error", ompDefault: nil),
+                                          openbot: ProviderState(state: "error", ompDefault: nil))
+        var waiting = base
+        waiting.providers = BoxProviders(omp: ProviderState(state: "off", ompDefault: false),
+                                         openbot: ProviderState(state: "off", ompDefault: nil))
+        waiting.endpoint = nil
         let states: [(String, BoxStatus, [BoxSummary], Bool)] = [
             ("ready", base, one, false), ("machines", base, two, true), ("models", base, two, false),
             ("stopped", stopped, one, false), ("empty", absent, [], false), ("queued", queued, one, false),
             ("setup", setup, one, false), ("logs", setup, one, true),
             ("models-hf-none", base, two, false), ("models-hf-editing", base, two, false),
             ("models-hf-saved", base, two, false), ("models-hf-error", base, two, false),
-            ("models-hf-unavailable", base, two, false), ("machines-strata-consent", base, two, true)]
+            ("models-hf-unavailable", base, two, false), ("machines-strata-consent", base, two, true),
+            ("providers-both-on", bothOn, one, false), ("providers-openbot-only", onlyOpenBot, one, false),
+            ("providers-omp-only", onlyOmp, one, false), ("providers-conflict", conflict, one, false),
+            ("providers-waiting", waiting, one, false)]
         for (name, st, boxes, open) in states {
             let m = BoxModel(preview: st, decode: name == "ready" ? decode : [],
                              prefill: name == "ready" ? prefill : [],
@@ -166,6 +189,11 @@ enum Snapshot {
             if name == "machines-strata-consent" {
                 m.hfTokenStatus = "saved"
                 m.strataTokenChoice.present(for: "rtx4090")
+            }
+            if name == "providers-waiting" {
+                // Both switches pending for a box without an endpoint: the row shows on.
+                m.providerState.intent[.omp] = st.box
+                m.providerState.intent[.openbot] = st.box
             }
             if name == "logs" {
                 m.logsOpen = true; m.logsFromMachines = true

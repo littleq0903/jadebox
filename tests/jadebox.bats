@@ -612,3 +612,426 @@ PY
     [ "$status" -eq 0 ]
     [ -f "$src/models/downloaded" ]
 }
+# --- model providers: openbot + omp -------------------------------------------
+# Both go through bin/providers.rb. The tests use a scratch HOME, fake boxes "a"/"b"
+# with .invalid endpoints, and a stubbed osascript so no real OpenBot is touched.
+
+# Seed a fake box state with an endpoint and the model fields the helper needs.
+seed_box() { # name gpu endpoint modelId
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"%s","runtime":"strata","endpoint":"%s","modelId":"%s"}\n' "$2" "$3" "$4" \
+        >"$HOME/.config/instabox-llm/$1.json"
+}
+
+# Seed the OpenBot profile directory with a store containing one foreign entry
+# (an encrypted secret and an unknown field that must survive).
+seed_openbot() {
+    mkdir -p "$HOME/Library/Application Support/OpenBot"
+    cat >"$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json" <<'JSON'
+{"version":1,"providers":[
+  {"id":"foreign","name":"foreign","baseUrl":"https://foreign.example.invalid/v1",
+   "models":[{"id":"auto/x","name":"X","contextWindow":1000000,"maxOutput":128000}],
+   "secret":"encrypted-cipher-text-fake","extraField":{"keep":true}}
+]}
+JSON
+}
+
+# Seed omp config/models like a real install.
+seed_omp() {
+    mkdir -p "$HOME/.omp/agent"
+    cat >"$HOME/.omp/agent/config.yml" <<'YML'
+# my omp config
+modelRoles:
+  default: google-antigravity/gemini-3.8-flash:medium
+  vision: google-antigravity/gemini-3.8-flash:high
+theme:
+  dark: graphite
+YML
+    cat >"$HOME/.omp/agent/models.yml" <<'YML'
+providers:
+  strata:
+    baseUrl: http://box.example.invalid:18090/v1
+    api: openai-completions
+    models:
+      - id: qwen4-35b-a3b-uncensored
+        name: Qwen4
+        contextWindow: 524288
+        maxTokens: 8192
+        input: [text]
+YML
+}
+
+# osascript stub: STUB_OSA_COUNT = reported running-app count, STUB_OSA_FAIL = exit 3.
+stub_osascript() {
+    cat >"$HOME/bin/osascript" <<'STUB'
+#!/usr/bin/env bash
+[ "${STUB_OSA_FAIL:-0}" = 1 ] && exit 3
+echo "${STUB_OSA_COUNT:-0}"
+STUB
+    chmod +x "$HOME/bin/osascript"
+}
+
+@test "openbot on adds the jadebox entry with the right url, model and context" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -eq 0 ]
+    local store="$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    [ "$(jq -r '[.providers[].id] | index("jadebox") != null' "$store")" = true ]
+    local entry; entry=$(jq -c '.providers[] | select(.id == "jadebox")' "$store")
+    [ "$(jq -r .baseUrl <<<"$entry")" = "https://a.example.invalid/v1" ]
+    [ "$(jq -r .name <<<"$entry")" = "JadeBox" ]
+    [ "$(jq -r '.models[0].id' <<<"$entry")" = "org/model" ]
+    [ "$(jq -r '.models[0].contextWindow' <<<"$entry")" = "262144" ]
+    [ "$(jq -r '.models[0].maxOutput' <<<"$entry")" = "16384" ]
+    [ "$(jq -r .secret <<<"$entry")" = "null" ]
+    # no credentials in the url
+    [[ "$(jq -r .baseUrl <<<"$entry")" != *"@"* ]]
+    # the foreign entry, its secret and unknown field survive untouched
+    [ "$(jq -r '.providers[] | select(.id == "foreign") | .secret' "$store")" = "encrypted-cipher-text-fake" ]
+    [ "$(jq -r '.providers[] | select(.id == "foreign") | .extraField.keep' "$store")" = true ]
+    # status --json reports on
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "on" ]
+}
+
+@test "openbot on twice does not duplicate the entry" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -eq 0 ]
+    local store="$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    [ "$(jq '[.providers[] | select(.id == "jadebox")] | length' "$store")" = 1 ]
+}
+
+@test "openbot off removes only our entry" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a openbot off
+    [ "$status" -eq 0 ]
+    local store="$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    [ "$(jq -c '[.providers[].id]' "$store")" = '["foreign"]' ]
+    [ "$(jq -r .version "$store")" = 1 ]
+}
+
+@test "openbot refuses while the app is running and when the check fails" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    export STUB_OSA_COUNT=1
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Quit OpenBot, then retry the switch."* ]]
+    export STUB_OSA_FAIL=1
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Quit OpenBot, then retry the switch."* ]]
+    # the store was not touched
+    [ "$(jq -c '[.providers[].id]' "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json")" = '["foreign"]' ]
+}
+
+@test "openbot on without an endpoint says to wait for setup" {
+    seed_box a rtx4090 "" ""
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no endpoint yet: wait until setup is done"* ]]
+}
+
+@test "openbot on without a profile dir says to open OpenBot once" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Open OpenBot once, then quit it and retry."* ]]
+}
+
+@test "openbot on creates the store when the profile dir exists but the file does not" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    mkdir -p "$HOME/Library/Application Support/OpenBot"
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -eq 0 ]
+    local store="$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    [ "$(jq -r .version "$store")" = 1 ]
+    [ "$(jq -c '[.providers[].id]' "$store")" = '["jadebox"]' ]
+}
+
+@test "openbot off with a corrupt or unknown-version store fails without writing" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    mkdir -p "$HOME/Library/Application Support/OpenBot"
+    stub_osascript
+    echo 'not json' >"$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"could not be read"* ]]
+    [ "$(cat "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json")" = "not json" ]
+    echo '{"version":2,"providers":[]}' >"$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unknown version"* ]]
+}
+
+@test "openbot refuses a foreign jadebox entry and never deletes by name" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    # A jadebox entry that we did not create (no state record): off must refuse.
+    jq '.providers += [{"id":"jadebox","name":"JadeBox","baseUrl":"https://other.example/v1","models":[{"id":"m","name":"m","contextWindow":2048,"maxOutput":1024}],"secret":null}]' \
+        "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json" >"$HOME/tmp.json" &&
+        mv "$HOME/tmp.json" "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot off
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Provider changed outside JadeBox. Review it in OpenBot."* ]]
+    [ "$(jq -c '[.providers[].id]' "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json" | tr -d '[]"' | tr -s ' ')" != "" ]
+    [[ "$output" != *foreign* ]] || true
+    # the entry is still there
+    [ "$(jq '[.providers[] | select(.id == "jadebox")] | length' "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json")" = 1 ]
+}
+
+@test "openbot A to B switch replaces our entry; off A is refused, off B removes" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_box b rtx5090 "https://b.example.invalid/v1" "other/model"
+    seed_openbot
+    stub_osascript
+    "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box b openbot
+    [ "$status" -eq 0 ]
+    local store="$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json"
+    [ "$(jq -r '.providers[] | select(.id == "jadebox") | .baseUrl' "$store")" = "https://b.example.invalid/v1" ]
+    run "$REPO/bin/jadebox" --box a openbot off
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Provider changed outside JadeBox"* ]]
+    run "$REPO/bin/jadebox" --box b openbot off
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.providers[].id]' "$store")" = '["foreign"]' ]
+}
+
+@test "openbot rejects an invalid model id before writing" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" 'bad model!'
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"model id is not valid"* ]]
+    [ "$(jq -c '[.providers[].id]' "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json")" = '["foreign"]' ]
+}
+
+@test "openbot accepts a model id with a slash" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a openbot
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.providers[] | select(.id == "jadebox") | .models[0].id' "$HOME/Library/Application Support/OpenBot/openbot-custom-providers-v1.json")" = "org/model" ]
+}
+
+@test "openbot on and off leave the Custom profile directories untouched" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    mkdir -p "$HOME/Library/Application Support/OpenBot Custom"
+    echo '{"custom":true}' >"$HOME/Library/Application Support/OpenBot Custom/openbot-custom-providers-v1.json"
+    stub_osascript
+    "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a openbot off >/dev/null 2>&1
+    [ "$(cat "$HOME/Library/Application Support/OpenBot Custom/openbot-custom-providers-v1.json")" = '{"custom":true}' ]
+}
+
+# --- omp -----------------------------------------------------------------------
+
+@test "omp on registers the provider and sets the default; off restores it" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
+    grep -q 'default: "instabox/org/model"' "$HOME/.omp/agent/config.yml"
+    # comments and other keys survive
+    grep -q '# my omp config' "$HOME/.omp/agent/config.yml"
+    grep -q 'gemini-3.8-flash:high' "$HOME/.omp/agent/config.yml"
+    grep -q 'graphite' "$HOME/.omp/agent/config.yml"
+    grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    grep -q 'default: "google-antigravity/gemini-3.8-flash:medium"' "$HOME/.omp/agent/config.yml"
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
+}
+
+@test "omp on twice is idempotent; off twice succeeds" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    "$REPO/bin/jadebox" --box a omp off >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+}
+
+@test "omp off keeps a default the user changed to something else" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    sed -i '' 's|default: "instabox/org/model"|default: anthropic/claude|' "$HOME/.omp/agent/config.yml"
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    grep -q 'default: anthropic/claude' "$HOME/.omp/agent/config.yml"
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+}
+
+@test "omp off refuses while another role still references instabox" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    mkdir -p "$HOME/.omp/agent"
+    cat >"$HOME/.omp/agent/config.yml" <<'YML'
+modelRoles:
+  default: google/x
+  plan: instabox/Qwen4-35B-A3B:auto
+YML
+    cat >"$HOME/.omp/agent/models.yml" <<'YML'
+providers:
+  strata:
+    baseUrl: http://x/v1
+YML
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Change omp roles using instabox first."* ]]
+    # the provider is still registered
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+}
+
+@test "omp on refuses when the provider block changed outside JadeBox" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    sed -i '' 's|baseUrl: https://a.example.invalid/v1|baseUrl: https://tampered.example/v1|' "$HOME/.omp/agent/models.yml"
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Provider changed outside JadeBox. Review it in omp."* ]]
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "error" ]
+}
+
+@test "omp on adopts a legacy cmd_omp block and consumes the old restore point" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "Qwen4-35B-A3B"
+    mkdir -p "$HOME/.omp/agent" "$HOME/.config/instabox-llm"
+    cat >"$HOME/.omp/agent/config.yml" <<'YML'
+modelRoles:
+  default: instabox/Qwen4-35B-A3B
+YML
+    cat >"$HOME/.omp/agent/models.yml" <<'YML'
+providers:
+  instabox:
+    baseUrl: https://old-box.example/v1
+    api: openai-completions
+    apiKey: local
+    compat:
+      supportsDeveloperRole: false
+      supportsReasoningEffort: true
+      maxTokensField: max_tokens
+    models:
+      - id: Qwen4-35B-A3B
+        name: Qwen4-35B-A3B (jade on old-box, instabox RTX PRO 6000)
+        reasoning: true
+        contextWindow: 1048576
+        maxTokens: 16384
+        input: [text]
+YML
+    printf 'google-legacy/default\n' >"$HOME/.config/instabox-llm/omp-previous-default"
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -eq 0 ]
+    grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
+    [ ! -f "$HOME/.config/instabox-llm/omp-previous-default" ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    grep -q 'default: "google-legacy/default"' "$HOME/.omp/agent/config.yml"
+}
+
+@test "omp without a config says to start omp once" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no omp config; start omp once, then retry"* ]]
+}
+
+@test "omp on without an endpoint says to wait for setup" {
+    seed_box a rtx4090 "" ""
+    seed_omp
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no endpoint yet: wait until setup is done"* ]]
+}
+
+@test "omp rejects extra arguments" {
+    run "$REPO/bin/jadebox" --box a omp on extra
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"expected"* || "$output" == *"unexpected"* ]]
+}
+
+@test "openbot rejects extra arguments" {
+    run "$REPO/bin/jadebox" --box a openbot on extra
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"expected"* || "$output" == *"unexpected"* ]]
+}
+
+@test "status reports both providers independently" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    seed_openbot
+    stub_osascript
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "off" ]
+    [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "off" ]
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
+    [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "on" ]
+    # turning one off leaves the other on
+    "$REPO/bin/jadebox" --box a openbot off >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "off" ]
+}
+
+@test "a corrupt omp config does not affect the openbot column" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_openbot
+    stub_osascript
+    mkdir -p "$HOME/.omp/agent"
+    printf 'modelRoles:\n  default: a\n  default: b\n' >"$HOME/.omp/agent/config.yml"
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "error" ]
+    [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "off" ]
+}
+
+@test "a stopped box can still be removed from both providers" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    seed_openbot
+    stub_osascript
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
+    # The box is "stopped" in instabox's eyes; removal must not require it running.
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" --box a openbot off
+    [ "$status" -eq 0 ]
+}

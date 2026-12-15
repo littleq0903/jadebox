@@ -24,6 +24,10 @@ struct BoxStatus: Decodable, Equatable {
     var oomKills: Int?
     var tsKey: String?        // "none" (browser login), "authkey", "oauth"
     var omp: String?          // "absent", "on", "off"
+    /// Model provider registration for this box: {"omp": {...}, "openbot": {...}} from
+    /// `jadebox status --json`. Each entry: {"state": "on"|"off"|"error"|"absent",
+    /// "ompDefault": Bool?}. Absent when the CLI is older or the helper failed.
+    var providers: BoxProviders?
     var queuePosition: Int?   // place in line for a free GPU
     var gpuTitle: String?
     var setupStalled: Bool?   // create/resume died before setup finished
@@ -33,6 +37,18 @@ struct BoxStatus: Decodable, Equatable {
 struct BoxList: Decodable {
     var current: String?
     var boxes: [BoxSummary]
+}
+
+/// One provider's registration state for the selected box.
+struct ProviderState: Decodable, Equatable {
+    var state: String?          // "on", "off", "error", "absent"
+    var ompDefault: Bool?       // omp only: is the current default this registration's model
+}
+
+/// Both model providers' states, from `jadebox status --json` `.providers`.
+struct BoxProviders: Decodable, Equatable {
+    var omp: ProviderState?
+    var openbot: ProviderState?
 }
 
 /// This Mac's tailnet state, from `jadebox tailscale`: the account boxes join under and the
@@ -85,9 +101,9 @@ final class BoxModel: ObservableObject {
     /// The Models tab (per-GPU default model selection) is open.
     @Published var showModels = false
     /// Box the panel shows; every command gets `--box` it.
-    @Published var selected: String? = UserDefaults.standard.string(forKey: "box") {
+    @Published var selected: String? = BoxModel.pref("box") {
         didSet {
-            UserDefaults.standard.set(selected, forKey: "box")
+            if !Self.isPreview { UserDefaults.standard.set(selected, forKey: "box") }
             if selected != oldValue { switched() }
         }
     }
@@ -121,13 +137,143 @@ final class BoxModel: ObservableObject {
     @Published var hfTokenUnavailable = false
     /// The Machines tab's pending "Use Hugging Face token" choice for a Strata GPU row.
     @Published var strataTokenChoice = StrataTokenChoice()
-    /// Box omp should point at once its endpoint is up (set when toggled on before that).
-    @Published var ompBox = UserDefaults.standard.string(forKey: "ompBox") {
-        didSet { UserDefaults.standard.set(ompBox, forKey: "ompBox") }
+    /// True for `JadeBar --snapshot` preview instances: they never read or write preferences.
+    nonisolated(unsafe) static var isPreview = false
+
+    /// Preferences are read-only in preview: a bare `--snapshot` run must not pick up (or
+    /// leave behind) real per-user state, or renders vary with whoever ran them last.
+    static func pref(_ key: String) -> String? {
+        isPreview ? nil : UserDefaults.standard.string(forKey: key)
     }
 
+    /// Per-provider toggle bookkeeping: the pending intent (which box the user asked to
+    /// register), the running command, and the request sequence. Single source of truth —
+    /// the persisted `ompBox`/`openbotBox` keys only carry the intent across launches.
+    @Published var providerState = ProviderToggleState()
+
     var needsKey: Bool { editingKey }
-    var ompOn: Bool { status?.omp == "on" || (ompBox != nil && ompBox == selected) }
+
+    /// Seed the machine's intent from the persisted keys (launch-time one-shot).
+    private func loadPersistedIntents() {
+        if let b = BoxModel.pref("ompBox") { providerState.intent[.omp] = b }
+        if let b = BoxModel.pref("openbotBox") { providerState.intent[.openbot] = b }
+    }
+
+    /// Persist the machine's current intent for `client`.
+    private func persistIntent(_ client: ProviderClient) {
+        let box = providerState.intent[client]
+        switch client {
+        case .omp: UserDefaults.standard.set(box, forKey: "ompBox")
+        case .openbot: UserDefaults.standard.set(box, forKey: "openbotBox")
+        }
+    }
+
+    /// The provider state slice for the selected box, or nil when no status yet.
+    private func providerStatus(_ client: ProviderClient) -> BoxStatusProviderState? {
+        guard let s = status else { return nil }
+        let st: String?
+        switch client {
+        case .omp: st = s.providers?.omp?.state ?? s.omp
+        case .openbot: st = s.providers?.openbot?.state
+        }
+        return BoxStatusProviderState(box: s.box, state: st, endpoint: s.endpoint)
+    }
+
+    /// Whether the switch for `client` shows on: registered per the CLI, or a toggle is
+    /// pending for the selected box (waiting for its endpoint).
+    func providerOn(_ client: ProviderClient) -> Bool {
+        guard let ps = providerStatus(client) else { return false }
+        return providerState.isOn(client, status: ps)
+    }
+
+    /// Whether the pending toggle for `client` is waiting for the selected box's endpoint.
+    func providerWaiting(_ client: ProviderClient) -> Bool {
+        guard let ps = providerStatus(client) else { return false }
+        return providerState.isWaiting(client, status: ps) && providerState.intent[client] != nil
+    }
+
+    /// True while a command for `client` is running (the switch is disabled).
+    func providerBusy(_ client: ProviderClient) -> Bool {
+        providerState.isBusy(client)
+    }
+
+    /// The CLI-reported state string for `client` ("on"/"off"/"error"/"absent"/nil).
+    func providerStateString(_ client: ProviderClient) -> String? {
+        providerStatus(client)?.state
+    }
+
+    /// The user clicked the warning icon for a provider in error state: prompt them to
+    /// review that app's settings. Never writes — the helper could not read the config,
+    /// so JadeBox must not touch it either.
+    func promptProviderReview(_ client: ProviderClient) {
+        lastError = "Could not read \(client.title)'s provider config. Review it in \(client.title), then try again."
+    }
+
+    /// Flip the switch for `client`. The tested state machine decides what runs: an on
+    /// with an endpoint launches immediately; an on without one only records the pending
+    /// intent; an off runs `off` when registered or just cancels the pending intent.
+    func setProvider(_ client: ProviderClient, on: Bool) {
+        guard let ps = providerStatus(client) else { return }
+        guard !providerState.isBusy(client) else { return }
+        guard let args = providerState.request(client, on: on, status: ps) else {
+            persistIntent(client) // intent recorded (pending) or cancelled; nothing to run
+            return
+        }
+        // `request` already cleared the intent for an immediate dispatch, so a failed
+        // command is never retried by `ready` — the user flips the switch to retry.
+        // Mark it running so the switch stays on (and disabled) until the refresh lands.
+        providerState.start(client, box: ps.box)
+        persistIntent(client)
+        runProvider(client, args: args, box: ps.box)
+    }
+
+    /// Run one provider command with the box pinned up front (never resolve `selected`
+    /// inside the Task). Refresh first, then clear the busy marker; a failure shows the
+    /// CLI's last stderr line or a fixed message only while the selection is unchanged.
+    private func runProvider(_ client: ProviderClient, args: [String], box: String) {
+        let full = boxArgs(args, box: box)
+        Task { [weak self] in
+            guard let self else { return }
+            let out = try? await Self.run(self.jadebox, full)
+            // Ignore a reply once the user has switched to another box.
+            if self.selected != box {
+                self.providerState.finish(client)
+                return
+            }
+            if out?.code != 0 {
+                self.lastError = out?.stderrTail ?? "Could not update \(client.title)."
+            }
+            await self.refresh()
+            self.providerState.finish(client)
+        }
+    }
+
+    /// After a status arrives: run pending "on" intents once for a box that is ready with
+    /// an endpoint, and cancel intents whose box vanished or whose provider state is
+    /// error/absent (checked first, so a failing provider never retries).
+    private func reconcileProviders(_ s: BoxStatus) {
+        // Cancel intents for boxes that disappeared from ls (and are not busy).
+        let known = Set(boxes.map(\.box)).union(busyByBox.keys)
+        for client in ProviderClient.allCases {
+            if let box = providerState.intent[client], !known.contains(box) {
+                providerState.intent[client] = nil
+            }
+        }
+        // Persist any cancellation the machine just made.
+        for client in ProviderClient.allCases { persistIntent(client) }
+
+        for client in ProviderClient.allCases {
+            guard let st = providerStatus(client) else { continue }
+            // Cancellation first: error/absent means the helper could not read the app's
+            // config — drop the intent instead of dispatching into it. `ready` does this.
+            // Only a ready phase with an endpoint dispatches, exactly once.
+            guard s.phase == "ready" else { continue }
+            guard let args = providerState.ready(client, status: st) else { continue }
+            persistIntent(client) // ready cleared the intent: one-shot, never retried
+            providerState.start(client, box: s.box)
+            runProvider(client, args: args, box: s.box)
+        }
+    }
 
     func saveKey() {
         let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -254,11 +400,6 @@ final class BoxModel: ObservableObject {
         tailscaleByBox = out
     }
 
-    func setOmp(_ on: Bool) {
-        ompBox = on ? selected : nil
-        if on, status?.endpoint != nil { runQuiet(["omp"]) }
-        if !on, status?.omp == "on" { runQuiet(["omp", "off"]) }
-    }
     @Published var copied: String?       // key of the row whose copy button shows a checkmark
     @Published var decodeHistory: [Double] = []
     @Published var prefillHistory: [Double] = []
@@ -365,8 +506,8 @@ final class BoxModel: ObservableObject {
     @Published var tailscaleByBox: [String: BoxTailscale] = [:]
 
     /// Shown next to the menu bar icon.
-    @Published var menuBarMetric = MenuBarMetric(rawValue: UserDefaults.standard.string(forKey: "menuBarMetric") ?? "") ?? .none {
-        didSet { UserDefaults.standard.set(menuBarMetric.rawValue, forKey: "menuBarMetric") }
+    @Published var menuBarMetric = MenuBarMetric(rawValue: BoxModel.pref("menuBarMetric") ?? "") ?? .none {
+        didSet { if !Self.isPreview { UserDefaults.standard.set(menuBarMetric.rawValue, forKey: "menuBarMetric") } }
     }
 
     /// A box waiting for a GPU: its place in line, or nil when none is queued.
@@ -400,8 +541,8 @@ final class BoxModel: ObservableObject {
         editingKey = true
     }
 
-    @Published var soundsOn = UserDefaults.standard.object(forKey: "soundsOn") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(soundsOn, forKey: "soundsOn") }
+    @Published var soundsOn = BoxModel.isPreview ? true : (UserDefaults.standard.object(forKey: "soundsOn") as? Bool ?? true) {
+        didSet { if !BoxModel.isPreview { UserDefaults.standard.set(soundsOn, forKey: "soundsOn") } }
     }
 
     /// GPU assigned and box booted: Glass. Model serving: Hero. Setup failed: Basso. Stopped: Submarine.
@@ -414,6 +555,7 @@ final class BoxModel: ObservableObject {
         let fromPlist = Bundle.main.object(forInfoDictionaryKey: "JadeboxPath") as? String
         jadebox = UserDefaults.standard.string(forKey: "jadeboxPath") ?? fromPlist ?? "jadebox"
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        loadPersistedIntents()
         loadDefaultModels()
         startPolling()
     }
@@ -477,7 +619,7 @@ final class BoxModel: ObservableObject {
         }
         record(s)
         if logsOpen { loadLogs() }
-        if now == .ready, ompBox == s.box, s.omp == "off", s.endpoint != nil { runQuiet(["omp"]) }
+        reconcileProviders(s)
         if now == .ready, previousPhase.isTransitional {
             play("Hero")
             notify("\(s.box) is ready", s.endpoint ?? s.model)

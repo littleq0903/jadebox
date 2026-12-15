@@ -37,6 +37,7 @@ exec "$WORK/repo/bin/jadebox-copy" "\$@"
 WRAP
 chmod +x "$WORK/repo/bin/jadebox"
 cp "$TARGET" "$WORK/repo/bin/jadebox-copy"
+cp "$ROOT/bin/providers.rb" "$WORK/repo/bin/providers.rb"
 ln -s "$ROOT/config.env" "$WORK/repo/config.env"
 [ -e "$ROOT/config.local.env" ] && ln -s "$ROOT/config.local.env" "$WORK/repo/config.local.env"
 cp -R "$ROOT/tests/." "$WORK/repo/tests/"

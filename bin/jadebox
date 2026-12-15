@@ -306,22 +306,27 @@ cmd_tailscale_up() {
     say "$TS_HOSTNAME joined the tailnet"
 }
 
-# omp state: "absent" (no omp config), "on" (default is this box's model), "off"
-omp_state() {
-    [ -f "$HOME/.omp/agent/config.yml" ] || { echo absent; return; }
-    case "$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$HOME/.omp/agent/config.yml" | head -1)" in
-        instabox/*) ;;
-        *) echo off; return ;;
-    esac
-    local url ep
-    url=$(sed -n '/^  instabox:/,/^  [^ ]/s/^    baseUrl: *//p' "$HOME/.omp/agent/models.yml" 2>/dev/null | head -1)
-    ep=$(state_get endpoint)
-    if [ -n "$ep" ] && [ "$url" = "$ep" ]; then echo on; else echo off; fi
-}
+# Model providers (omp + OpenBot): one Ruby helper owns all reads and writes of the
+# two apps' config. STATE_DIR/providers/ holds per-app ownership records; never put a
+# JSON file directly in STATE_DIR (default_box would read it as a box).
+PROVIDERS_RB="$ROOT/bin/providers.rb"
 
-# The omp default before jade took over, kept across boxes.
-OMP_PREV_FILE="$STATE_DIR/omp-previous-default"
-omp_prev_get() { cat "$OMP_PREV_FILE" 2>/dev/null || state_get ompPreviousDefault; }
+# provider_config ACTION [EP MODEL_ID CTX GPU_TITLE RUNTIME] — all positional args quoted.
+# Prints the helper's JSON on stdout; on a missing Ruby, status degrades to error for
+# both columns and mutations fail with a fixed message.
+provider_config() {
+    local action=$1 ep=${2:-} model=${3:-} ctx=${4:-} title=${5:-} runtime=${6:-}
+    if [ ! -x /usr/bin/ruby ] && ! command -v ruby >/dev/null 2>&1; then
+        case "$action" in
+            status) printf '{"omp":{"state":"error"},"openbot":{"state":"error"}}' ;;
+            *) printf '{"error":"Ruby is required for model providers."}' ; return 1 ;;
+        esac
+        return 0
+    fi
+    local ruby_bin=/usr/bin/ruby
+    command -v /usr/bin/ruby >/dev/null 2>&1 || ruby_bin=$(command -v ruby)
+    "$ruby_bin" "$PROVIDERS_RB" "$action" "$BOX_NAME" "$ep" "$model" "$ctx" "$title" "$runtime"
+}
 
 # Joins the box to the tailnet: OAuth client secret or auth key from Keychain (on stdin, never in argv),
 # else a browser login whose URL is opened on this Mac.
@@ -795,6 +800,16 @@ cmd_status() {
         *) phase=starting ;;
     esac
 
+    # Model providers: one helper call for both columns, using the cached endpoint only
+    # (no box connection — $ep above is only filled for a running box). A helper failure
+    # degrades both columns to error, never fails status.
+    local providers_json cached_ep
+    cached_ep=$(state_get endpoint)
+    providers_json=$(provider_config status "$cached_ep" "$MODEL_ID" "$CTX" "$GPU_TITLE" "$RUNTIME" 2>/dev/null) ||
+        providers_json='{"omp":{"state":"error"},"openbot":{"state":"error"}}'
+    jq -e 'has("omp") and has("openbot")' >/dev/null 2>&1 <<<"$providers_json" ||
+        providers_json='{"omp":{"state":"error"},"openbot":{"state":"error"}}'
+
     local out
     out=$(jq -n \
         --arg box "$BOX_NAME" --arg state "$st" --arg phase "$phase" --arg gpu "$GPU" \
@@ -802,7 +817,7 @@ cmd_status() {
         --arg model "$MODEL_ID" --arg ctx "${m_ctx:-$CTX}" --arg setupLine "$SETUP_LINE" --arg runtime "$RUNTIME" \
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
-        --arg tsKey "$(key_kind)" --arg qpos "$qpos" --arg omp "$(omp_state)" \
+        --arg tsKey "$(key_kind)" --arg qpos "$qpos" --argjson providers "$providers_json" \
         --arg gpuTitle "$GPU_TITLE" --argjson stalled "$stalled" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
@@ -814,7 +829,7 @@ cmd_status() {
          setupLine: (if $setupLine == "" then null else $setupLine end),
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
-         oomKills: ($oom | num), tsKey: $tsKey, omp: $omp, queuePosition: ($qpos | num),
+         oomKills: ($oom | num), tsKey: $tsKey, providers: $providers, queuePosition: ($qpos | num),
          gpuTitle: $gpuTitle, setupStalled: $stalled}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
@@ -911,68 +926,55 @@ cmd_pi_config() {
                                      high: "high", xhigh: "xhigh", max: "xhigh"}}]}}}'
 }
 
-# omp (oh-my-pi): add/refresh provider "instabox" in models.yml and make it modelRoles.default.
-# `omp off` puts the previous default back. Both files are backed up before each change.
-OMP_DIR="$HOME/.omp/agent"
+# omp (oh-my-pi) and OpenBot model providers: `omp [on|off]`, `openbot [on|off]`.
+# Both go through bin/providers.rb, which owns the app config, the ownership records
+# in STATE_DIR/providers/, backups, validation and the OpenBot running-app check.
+# Argument parsing is shared: on (default), off, or an explicit "on"; anything else is usage.
+provider_args() { # $1 = app name for the usage line; rest = args
+    local app=$1; shift
+    case "${1:-on}" in
+        on|off) ;;
+        *) die "$app: expected [on|off]" ;;
+    esac
+    [ $# -le 1 ] || die "$app: unexpected argument $2"
+}
+
 cmd_omp() {
-    local mode=${1:-on} ep prev
-    [ -f "$OMP_DIR/config.yml" ] || die "no omp config at $OMP_DIR"
-    local stamp; stamp=$(date +%Y%m%d-%H%M%S)
-    cp "$OMP_DIR/config.yml" "$OMP_DIR/config.yml.bak-$stamp"
+    provider_args omp "$@"
+    local mode=${1:-on} out rc=0
     if [ "$mode" = off ]; then
-        prev=$(omp_prev_get)
-        [ -n "$prev" ] || die "no previous omp default recorded"
-        OMP_DEFAULT="$prev" python3 - "$OMP_DIR/config.yml" <<'PY' || exit 1
-import os, re, sys
-p = sys.argv[1]; s = open(p).read()
-s, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 ' + os.environ["OMP_DEFAULT"], s)
-if not n: sys.exit("modelRoles.default not found")
-open(p, "w").write(s)
-PY
-        say "omp default restored to $prev"
-        return
+        out=$(provider_config omp-off) || rc=$?
+    else
+        local ep; ep=$(endpoint)
+        [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
+        out=$(provider_config omp-on "$ep" "$MODEL_ID" "$CTX" "$GPU_TITLE" "$RUNTIME") || rc=$?
+        [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
+        local state; state=$(jq -r '.state // empty' <<<"$out")
+        [ "$state" = on ] || { printf '%s\n' "$out" >&2; return 1; }
+        say "omp default is now instabox/$MODEL_ID at $ep (jadebox omp off restores it)"
+        return 0
     fi
-    ep=$(endpoint)
-    [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
-    cp "$OMP_DIR/models.yml" "$OMP_DIR/models.yml.bak-$stamp" 2>/dev/null || touch "$OMP_DIR/models.yml"
-    prev=$(sed -n '/^modelRoles:/,/^[^ ]/s/^  default: *//p' "$OMP_DIR/config.yml" | head -1)
-    case "$prev" in instabox/*|jade/*) ;; "") ;; *) printf '%s\n' "$prev" >"$OMP_PREV_FILE" ;; esac
-    OMP_EP="$ep" OMP_MODEL="$MODEL_ID" OMP_CTX="$CTX" OMP_GPU="$GPU_TITLE" OMP_BOX="$BOX_NAME" OMP_RT="$RUNTIME" \
-        python3 - "$OMP_DIR/models.yml" "$OMP_DIR/config.yml" <<'PY' || exit 1
-import os, re, sys
-models, config = sys.argv[1], sys.argv[2]
-ep, mid, ctx = os.environ["OMP_EP"], os.environ["OMP_MODEL"], os.environ["OMP_CTX"]
-where = os.environ["OMP_BOX"] + ", instabox " + os.environ["OMP_GPU"]
-rt = os.environ["OMP_RT"]
-block = f"""  instabox:
-    baseUrl: {ep}
-    api: openai-completions
-    apiKey: local
-    compat:
-      supportsDeveloperRole: false
-      supportsReasoningEffort: true
-      maxTokensField: max_tokens
-    models:
-      - id: {mid}
-        name: {mid} ({rt} on {where})
-        reasoning: true
-        contextWindow: {ctx}
-        maxTokens: 16384
-        input: [text]
-"""
-s = open(models).read()
-s = re.sub(r'(?ms)^  (?:jade|instabox):\n.*?(?=^  \S|^\S|\Z)', '', s)  # drop an old block of ours
-if not re.search(r'(?m)^providers:', s):
-    s = s.rstrip("\n") + ("\n" if s.strip() else "") + "providers:\n"
-s = re.sub(r'(?m)^providers:\n', lambda m: m.group(0) + block, s, count=1)
-open(models, "w").write(s)
-c = open(config).read()
-c, n = re.subn(r'(?m)^(modelRoles:\n(?:[ \t]+.*\n)*?[ \t]+default:)[^\n]*', r'\1 instabox/' + mid, c)
-if not n:
-    c = re.sub(r'(?m)^modelRoles:\n', lambda m: m.group(0) + f"  default: instabox/{mid}\n", c, count=1)
-open(config, "w").write(c)
-PY
-    say "omp default is now instabox/$MODEL_ID at $ep (was: ${prev:-unset}; jadebox omp off restores it)"
+    [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
+    say "omp provider removed for $BOX_NAME"
+}
+
+cmd_openbot() {
+    provider_args openbot "$@"
+    local mode=${1:-on} out rc=0
+    if [ "$mode" = off ]; then
+        out=$(provider_config openbot-off) || rc=$?
+    else
+        local ep; ep=$(endpoint)
+        [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
+        out=$(provider_config openbot-on "$ep" "$MODEL_ID" "$CTX" "$GPU_TITLE" "$RUNTIME") || rc=$?
+        [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
+        local state; state=$(jq -r '.state // empty' <<<"$out")
+        [ "$state" = on ] || { printf '%s\n' "$out" >&2; return 1; }
+        say "JadeBox added to OpenBot ($MODEL_ID at $ep); quit OpenBot before switching boxes"
+        return 0
+    fi
+    [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
+    say "JadeBox removed from OpenBot"
 }
 
 usage() {
@@ -997,7 +999,8 @@ usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else t
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
-  omp [off]          make this box omp's default model (off: restore the previous default)
+  omp [on|off]       add this box as omp's provider and default (off: remove it, restore the old default)
+  openbot [on|off]   add this box to OpenBot's custom providers (off: remove it; quit OpenBot first)
   diag               write a debug report (Mac log, instabox logs, box logs) and print its path
 log of every action: ~/.config/instabox-llm/logs/jadebox.log
 EOF
@@ -1019,7 +1022,7 @@ default_box() {
 select_box "${OPT_BOX:-$(default_box)}"
 
 case "${1:-}" in
-    create|resume|cancel|start|stop|delete|omp) log_actions "$@" ;;
+    create|resume|cancel|start|stop|delete|omp|openbot) log_actions "$@" ;;
 esac
 
 case "${1:-}" in
@@ -1046,5 +1049,6 @@ case "${1:-}" in
     pi-config) cmd_pi_config ;;
     diag) cmd_diag ;;
     omp) shift; cmd_omp "$@" ;;
+    openbot) shift; cmd_openbot "$@" ;;
     *) usage ;;
 esac

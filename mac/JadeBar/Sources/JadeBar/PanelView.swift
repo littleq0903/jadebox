@@ -34,7 +34,7 @@ struct PanelView: View {
                 metric("Last decode", s?.lastDecodeTps, model.decodeHistory, Theme.decodeLine, delay: 0.18)
                 metric("Prefill", s?.lastPrefillTps, model.prefillHistory, Theme.prefillLine, delay: 0.33)
                 usage
-                if s?.omp != nil, s?.omp != "absent" { ompRow }
+                providersRow
                 if let err = model.lastError { errorRow(err) }
                 actions
             }
@@ -593,15 +593,67 @@ struct PanelView: View {
         return h > 0 ? "\(h)h \(m)m" : "\(m)m"
     }
 
-    // MARK: omp / errors
+    // MARK: model providers / errors
 
-    private var ompRow: some View {
-        HStack {
-            Text("omp default").font(.system(size: 12)).foregroundStyle(Theme.name)
-            Spacer()
-            MiniSwitch(isOn: model.ompOn) { model.setOmp(!model.ompOn) }
+    /// The two independent provider switches (omp, OpenBot). Hidden entirely when neither
+    /// app is known to the CLI (no status, or both absent); each switch shows while its
+    /// provider is known (on/off/error), omitted when nil or absent.
+    @ViewBuilder private var providersRow: some View {
+        let s = model.status
+        let ompVisible = s != nil && s!.providers?.omp != nil && s!.providers!.omp!.state != "absent"
+        let obVisible = s != nil && s!.providers?.openbot != nil && s!.providers!.openbot!.state != "absent"
+        if ompVisible || obVisible {
+            HStack(spacing: 6) {
+                Text("Model providers").font(.system(size: 12)).foregroundStyle(Theme.name)
+                Spacer()
+                if ompVisible {
+                    providerSwitch(.omp)
+                }
+                if obVisible {
+                    providerSwitch(.openbot)
+                }
+            }
+            .ruled()
         }
-        .ruled()
+    }
+
+    private func providerSwitch(_ client: ProviderClient) -> some View {
+        let state = model.providerStateString(client)
+        let on = model.providerOn(client)
+        let busy = model.providerBusy(client)
+        let waiting = model.providerWaiting(client)
+        let errored = state == "error"
+        let registered = model.status?.providers?.omp?.state == "on" && client == .omp
+        let notDefault = client == .omp && registered && model.status?.providers?.omp?.ompDefault == false
+        let help: String = {
+            if errored { return "Review \(client.title) settings" }
+            switch client {
+            case .omp:
+                if notDefault { return "Remove from omp · Default unchanged" }
+                return "Set as omp default"
+            case .openbot:
+                return "Add to OpenBot · Quit OpenBot before switching"
+            }
+        }()
+        return HStack(spacing: 4) {
+            Text(client.title).font(.system(size: 12)).foregroundStyle(Theme.name)
+            if errored {
+                // Error: a clickable warning that prompts the user to review the app's
+                // settings — never a write. The switch itself is not offered.
+                GlyphButton(icon: "exclamationmark.triangle.fill", tint: Theme.danger) {
+                    model.promptProviderReview(client)
+                }
+                .help(help)
+                .accessibilityLabel("\(client.title): error — review settings")
+            } else {
+                MiniSwitch(isOn: on) { model.setProvider(client, on: !on) }
+                    .disabled(busy)
+                    .accessibilityLabel("\(client.title): \(on ? "on" : "off")")
+            }
+        }
+        .help(waiting ? "Waiting for endpoint" : help)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(client.title): \(errored ? "error" : (waiting ? "waiting for endpoint" : (on ? "on" : "off")))")
     }
 
     private func errorRow(_ err: String) -> some View {

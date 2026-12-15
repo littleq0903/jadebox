@@ -126,6 +126,147 @@ func strataTokenArguments(runtime: String?, optedIn: Bool) -> [String] {
     return ["--use-hf-token"]
 }
 
+/// The two model providers JadeBar can point a box at: omp (default model) and OpenBot
+/// (custom provider entry). Each has its own independent switch and pending-toggle state.
+enum ProviderClient: String, CaseIterable, Identifiable {
+    case omp, openbot
+    var id: String { rawValue }
+
+    /// The display name shown next to the switch.
+    var title: String {
+        switch self {
+        case .omp: "omp"
+        case .openbot: "OpenBot"
+        }
+    }
+
+    /// The `jadebox` subcommand for this provider.
+    var command: String { rawValue }
+}
+
+/// Per-provider toggle bookkeeping for the panel's Model providers row.
+///
+/// Each client tracks the box the user wants registered (`intent`), the box whose command is
+/// currently running (`running`), and whether the CLI status for that client is in an error or
+/// absent state that should cancel a pending toggle. `request` decides what to do when the
+/// switch is flipped; `ready` is called when a fresh status arrives and decides whether the
+/// pending intent for a box that now has an endpoint should execute (once); `finish` clears
+/// the running marker after the command completes.
+struct ProviderToggleState: Equatable {
+    /// The box the user asked to register for this provider, or nil when the switch is off.
+    /// Persisted across launches so a toggle made before the endpoint exists survives a restart.
+    var intent: [ProviderClient: String] = [:]
+    /// The box whose `jadebox <provider>` command is running, per client.
+    var running: [ProviderClient: String] = [:]
+    /// Monotonic request counter: a status reply older than the latest request is ignored.
+    var requestSeq: [ProviderClient: Int] = [:]
+
+    /// True when the switch for `client` should show on: the CLI says it is registered for
+    /// the selected box, a toggle is pending for it, or an "on" command for it is in
+    /// flight (so the switch does not flicker off between the flip and the refresh).
+    func isOn(_ client: ProviderClient, status: BoxStatusProviderState) -> Bool {
+        if status.state == "on" { return true }
+        if intent[client] != nil { return true }
+        // An on-command in flight: show on until the CLI confirms (or the command fails).
+        if running[client] != nil, status.state != "on" { return true }
+        return false
+    }
+
+    /// True while a command for `client` is running (the switch is disabled).
+    func isBusy(_ client: ProviderClient) -> Bool { running[client] != nil }
+
+    /// The user flipped the switch for `client` to `on`/`off` for `status.box`.
+    ///
+    /// Returns the CLI arguments to run now, or nil when nothing should run:
+    /// - turning off while registered runs `[provider, "off"]`
+    /// - turning off while only pending cancels the pending intent (no command)
+    /// - turning on with an endpoint runs `[provider]` immediately
+    /// - turning on without an endpoint only records the intent (the switch shows on,
+    ///   the panel says "Waiting for endpoint"); `ready` executes it later, once.
+    mutating func request(_ client: ProviderClient, on: Bool, status: BoxStatusProviderState) -> [String]? {
+        requestSeq[client, default: 0] += 1
+        let box = status.box
+        if !on {
+            intent[client] = nil
+            if status.state == "on" {
+                // Registered: remove it. An off never needs an endpoint.
+                return [client.rawValue, "off"]
+            }
+            return nil // was only pending: cancelled
+        }
+        if let ep = status.endpoint, !ep.isEmpty {
+            // Dispatch now: the command is in flight (tracked by `running`), so the
+            // intent is cleared. A failure must NOT be retried by `ready` — the user
+            // flips the switch again to retry. Only the pending case keeps the intent.
+            intent[client] = nil
+            return [client.rawValue]
+        }
+        // No endpoint yet: record the intent; `ready` executes it once later.
+        intent[client] = box
+        return nil
+    }
+
+    /// A fresh status arrived. If the pending intent for this client matches the status box
+    /// and the box now has an endpoint, return the command to run once (and clear the intent
+    /// so it does not loop). Error or absent cancels the pending toggle. Returns nil otherwise.
+    mutating func ready(_ client: ProviderClient, status: BoxStatusProviderState) -> [String]? {
+        guard let box = intent[client], box == status.box else { return nil }
+        // Error or absent: cancel the pending toggle rather than retry forever.
+        if status.state == "error" || status.state == "absent" {
+            intent[client] = nil
+            return nil
+        }
+        guard let ep = status.endpoint, !ep.isEmpty else { return nil }
+        // The CLI state is authoritative: already on means nothing to do.
+        guard status.state != "on" else {
+            intent[client] = nil
+            return nil
+        }
+        intent[client] = nil
+        return [client.rawValue]
+    }
+
+    /// The command for `client` finished (success or failure): clear the running marker.
+    mutating func finish(_ client: ProviderClient) {
+        running[client] = nil
+    }
+
+    /// The box whose command is running for `client`, if any.
+    func runningBox(_ client: ProviderClient) -> String? { running[client] }
+
+    /// Mark a command as running for `client` on `box`.
+    mutating func start(_ client: ProviderClient, box: String) {
+        running[client] = box
+    }
+
+    /// Cancel pending intents for boxes that no longer exist or whose provider state is
+    /// error/absent in a way that should not keep retrying. Called when the box list changes.
+    mutating func cancelIntents(forRemovedBoxes removed: Set<String>) {
+        for (client, box) in intent where removed.contains(box) {
+            intent[client] = nil
+        }
+    }
+
+    /// True when the pending intent for `client` is waiting for an endpoint (no command yet).
+    func isWaiting(_ client: ProviderClient, status: BoxStatusProviderState) -> Bool {
+        intent[client] == status.box && status.endpoint == nil
+    }
+}
+
+/// The slice of BoxStatus the toggle state needs (kept separate so Core.swift stays free of
+/// the AppKit-bound BoxStatus and tests can build it without a full panel).
+struct BoxStatusProviderState: Equatable {
+    var box: String
+    var state: String?   // "on", "off", "error", "absent", or nil
+    var endpoint: String?
+
+    init(box: String, state: String?, endpoint: String?) {
+        self.box = box
+        self.state = state
+        self.endpoint = endpoint
+    }
+}
+
 /// The Machines tab's pending "use the Hugging Face token" choice for one GPU row.
 ///
 /// Set when a Strata GPU row is clicked while a token is saved; the checkbox starts off, and the
