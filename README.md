@@ -93,16 +93,17 @@ button for a running box that is not.
 
 ```mermaid
 flowchart LR
-    A["1 · jadebox create<br/><i>pick a GPU</i>"] --> B["2 · box provisions<br/><i>first time: ~20–40 min<br/>later starts: ~1 min</i>"]
+    A["1 · jadebox create<br/><i>box up in ~4 s<br/>(no wait for a GPU)</i>"] --> B["2 · first-time setup<br/><i>~8 min: CUDA, tailnet,<br/>build jade, 36 GB weights</i>"]
     B --> C["3 · jadebox omp<br/><i>becomes your agent's<br/>default model</i>"]
     C --> D["4 · omp just works<br/><i>no base URL, no key,<br/>no config to touch</i>"]
 ```
 
 Click **Create** (or `bin/jadebox create`). Pick the GPU; the Models tab sets which model id new boxes serve
-(default: the one the GPU's runtime derives). The first setup takes roughly 20–40 minutes once a GPU is assigned:
-the box installs the CUDA 13 toolkit and Tailscale, trusts your SSH key, builds jade, downloads ~37 GB of pinned,
-checksummed weights, and publishes the server to your tailnet. `bin/jadebox logs` follows it. If no GPU is free,
-the box waits in line — and you can leave the line (`jadebox cancel`).
+(default: the one the GPU's runtime derives). The box is up in seconds; the first-time setup then takes about
+8 minutes: it uploads the setup files and base setup (CUDA 13.2 is already on the box), joins your tailnet
+(including a one-time browser approval), builds jade, downloads ~36 GB of pinned, checksummed weights plus a
+drafter model, converts the weights on first start, and publishes the server to your tailnet. `bin/jadebox logs`
+follows it. If no GPU is free, the box waits in line — and you can leave the line (`jadebox cancel`).
 
 Later starts are back in about a minute: the weights are already on disk and jade and Tailscale start at boot.
 
@@ -141,7 +142,7 @@ instabox RTX 5090 box ── jade (127.0.0.1:8087) ── tailscale serve ──
 ```
 
 On create, the box installs the CUDA 13 toolkit and Tailscale, trusts your SSH public key, runs jade's own
-`./setup.sh --service` (build, ~37 GB of pinned, checksummed weights), and publishes the server to your tailnet.
+`./setup.sh --service` (build, ~36 GB of pinned, checksummed weights), and publishes the server to your tailnet.
 jade and Tailscale start at boot, so later starts are back in about a minute with the weights already on disk.
 Boxes without systemd (instabox's gVisor GPU templates) use `box/services.sh` instead, started by an instabox
 data-init hook.
