@@ -209,13 +209,16 @@ cmd_set_hf_token() {
         # Disable tracing in the caller before any token assignment: a subshell's set +x is too
         # late — the parent's assignment trace (tok=$(...)) fires before the subshell can guard.
         # The readback comparison also stays inside the guard so neither value is ever traced.
-        local xon=0 tok saved prc=0 ok=0
+        # valid=0 means the input failed validation (empty or not hf_<alnum>); valid=1 means it
+        # passed and we attempted the save; prc/ok record the save outcome.
+        local xon=0 tok saved prc=0 ok=0 valid=0
         case $- in *x*) xon=1 ;; esac
         set +x
         tok=$(hf_token_from_input ${file:+"$file"})
         if [ -n "$tok" ]; then
             case "$tok" in
                 hf_[A-Za-z0-9]*)
+                    valid=1
                     printf 'add-generic-password -U -s %s -a %s -w %s\n' "$KEYCHAIN_SERVICE" "$HF_KEYCHAIN_ACCOUNT" "$tok" |
                         security -i >/dev/null 2>&1
                     prc=$?
@@ -227,6 +230,9 @@ cmd_set_hf_token() {
         fi
         [ $xon = 1 ] && set -x
         unset tok saved
+        if [ $valid = 0 ]; then
+            die "Enter a Hugging Face token starting with hf_."
+        fi
         [ $prc = 0 ] || die "could not save to Keychain"
         [ $ok = 1 ] || die "could not save to Keychain"
         say "Hugging Face token saved"
@@ -534,13 +540,14 @@ provision() {
     # The single-quoted '$hfdir' is expanded on the box, not here, so the path reaches the job verbatim.
     # shellcheck disable=SC2016
     job=$(instabox exec --background "$BOX_NAME" --json -- "bash ~/jadebox/bootstrap.sh $RUNTIME${hfdir:+ '$hfdir'}" | jq -er '.jobId // empty') || {
-        [ -n "$hfdir" ] && {
+        # The background job never started. Clean up an allocated token channel if there was one,
+        # but the failure is a generic start failure, not a delivery failure.
+        if [ -n "$hfdir" ]; then
             instabox exec "$BOX_NAME" --timeout 20 -- \
                 "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true
-            state_set phase failed
-            state_set createPid ""
-            die "Strata token delivery failed. Retry with jadebox resume."
-        }
+        fi
+        state_set phase failed
+        state_set createPid ""
         die "could not start the setup job"
     }
     if [ -n "$hfdir" ]; then
