@@ -481,6 +481,95 @@ teardown() {
     [ "$status" -ne 0 ]
 }
 
+@test "phase_strata leaks no token under bash -x" {
+    # The box-side path: a FIFO handoff feeds phase_strata, which reads the token, runs the
+    # install-only download, and clears it. Tracing must stay off for the whole secret
+    # lifetime — the assignment, the presence check, and the strata_auth_setup call.
+    local dir="$HOME/hf-phase-strata" src="$HOME/fake-strata3/src"
+    mkdir -p "$dir" "$src/bin" "$src/strata_cli/launch" "$src/strata_control" "$src/models"
+    mkfifo "$dir/input"
+    # The mock strata exits 42 on `launch` — after the install-only download has already run —
+    # so bootstrap.sh's set -e ends the script right there, before the wait_health poll.
+    cat >"$src/bin/strata" <<'SH'
+#!/bin/sh
+case "${1:-}" in
+    launch) exit 42 ;;
+    *) exit 0 ;;
+esac
+SH
+    chmod +x "$src/bin/strata"
+    cat >"$src/setup.py" <<'PY'
+import os, sys
+assert os.environ.get("HF_TOKEN", "").startswith("hf_"), "HF_TOKEN missing"
+assert os.environ.get("STRATA_CONTROL_INSTALL") == "1", "STRATA_CONTROL_INSTALL missing"
+assert "--no-start" in sys.argv, "--no-start missing"
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "downloaded"), "w").write("ok")
+PY
+    : >"$src/strata_cli/__init__.py"
+    : >"$src/strata_cli/launch/__init__.py"
+    cat >"$src/strata_cli/launch/catalog.py" <<'PY'
+import os
+class Catalog:
+    @property
+    def root(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "models")
+PY
+    : >"$src/strata_control/__init__.py"
+    cat >"$src/strata_control/transfer.py" <<'PY'
+import os
+def hf_auth_headers(headers, url):
+    tok = os.environ.get("HF_TOKEN")
+    if tok and "huggingface.co" in url:
+        return {**headers, "Authorization": f"Bearer {tok}"}
+    return dict(headers)
+PY
+    # Write the token into the FIFO, then run the real phase_strata under tracing with a mock
+    # strata on PATH. The token must never appear in the trace. The mock strata exits 42 on
+    # `launch` (after the download), so the script ends there via set -e — no polling, no killing.
+    local trace="$HOME/phase-trace.txt"
+    (
+        exec 3>"$dir/input"
+        printf 'hf_FakePhaseLeak789\n' >&3
+        exec 3>&-
+    ) &
+    local wpid=$!
+    # Run bootstrap.sh strata with the mock strata first on PATH so `command -v strata` finds it.
+    # box.env is required by the script; provide a minimal one.
+    mkdir -p "$HOME/boxrun"
+    cp "$REPO/box/bootstrap.sh" "$REPO/box/strata-auth.sh" "$HOME/boxrun/"
+    cat >"$HOME/boxrun/box.env" <<ENV
+MODEL_ID=qwen4-35b-a3b
+STRATA_FAMILY=qwen4-35b-a3b
+STRATA_BUILD=Balanced
+QWEN4_MAX_CTX=262144
+JADE_PORT=8080
+JADE_MODEL_ID=qwen4-35b-a3b
+STRATA_INSTALL=https://example.invalid/install.sh
+ENV
+    # phase_strata calls strata launch and the boot service; stub those out by making the mock
+    # strata a no-op and skipping the systemd/tailscale tails via a fake systemctl/tailscale.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/systemctl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/tailscale"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/sudo"
+    chmod +x "$HOME/fakebin/systemctl" "$HOME/fakebin/tailscale" "$HOME/fakebin/sudo"
+    # Run synchronously: the script exits 42 when the mock strata's launch fails, which happens
+    # after the download. The exec >(tee ...) process substitution can keep the pipe open past
+    # the script's exit, so bound the wait with timeout but never kill anything globally.
+    local rc=0
+    PATH="$HOME/fakebin:$src/bin:$PATH" timeout 30 bash -x "$HOME/boxrun/bootstrap.sh" strata "$dir" \
+        >"$HOME/phase-out.txt" 2>"$trace" || rc=$?
+    wait "$wpid" 2>/dev/null || true
+    # The script ended exactly at the mock strata's launch failure (exit 42): not a timeout,
+    # not a hang, not an earlier error.
+    [ "$rc" -eq 42 ]
+    # The token must not appear anywhere in the trace or output.
+    ! grep -qi "FakePhaseLeak" "$trace"
+    ! grep -qi "FakePhaseLeak" "$HOME/phase-out.txt"
+    # The download actually happened with the token.
+    [ -f "$src/models/downloaded" ]
+}
+
 @test "strata_auth_setup succeeds with a mock bundle that supports authenticated setup" {
     local fake="$HOME/fake-strata2" src="$HOME/fake-strata2/src"
     mkdir -p "$src/bin" "$src/strata_cli/launch" "$src/strata_control" "$src/models"

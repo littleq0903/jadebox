@@ -156,18 +156,21 @@ EOF
 phase_strata() {
     # DIR (optional): a private FIFO handoff from jadebox. The token is read before any slow step
     # and stays a non-exported local; it must never reach the installer, the preset or the service.
-    # Tracing is disabled in the caller before any token assignment: a subshell's set +x is too
-    # late — the parent's assignment trace (hftoken=$(...)) fires before the subshell can guard.
-    local hfdir=${1:-} hftoken="" xon=0
+    # Tracing is disabled in the caller before any token assignment and stays off until the token
+    # is cleared: a subshell's set +x is too late (the parent's assignment trace fires first), and
+    # re-enabling it while hftoken holds the secret would trace the token in later tests. The
+    # presence check below uses hftoken_set, never the secret itself.
+    local hfdir=${1:-} hftoken="" hftoken_set=0 xon=0
     case $- in *x*) xon=1 ;; esac
     if [ -n "$hfdir" ]; then
         # Unset any inherited HF credential so the token below is the only one Strata sees.
         unset HF_TOKEN HUGGING_FACE_HUB_TOKEN HF_ENDPOINT
         if command -v hf_read_fifo >/dev/null 2>&1; then
             set +x
-            hftoken=$(hf_read_fifo "$hfdir") || { [ $xon = 1 ] && set -x; echo "Strata token delivery failed. Retry with jadebox resume." >&2; exit 1; }
-            [ $xon = 1 ] && set -x
+            hftoken=$(hf_read_fifo "$hfdir") || { echo "Strata token delivery failed. Retry with jadebox resume." >&2; exit 1; }
+            hftoken_set=1
         else
+            [ $xon = 1 ] && set -x
             echo "strata-auth.sh missing: cannot deliver the Hugging Face token" >&2; exit 1
         fi
     fi
@@ -183,17 +186,18 @@ phase_strata() {
 
     # An opted-in box downloads its model with the token first (install-only), so the launch below
     # serves an already-downloaded bundle without ever seeing the credential.
-    if [ -n "$hftoken" ]; then
+    if [ "$hftoken_set" = 1 ]; then
         log "Downloading Strata model with Hugging Face authentication"
-        set +x
         if ! strata_auth_setup "$hftoken" "$strata" "$STRATA_FAMILY" "$STRATA_BUILD" "$QWEN4_MAX_CTX"; then
             hftoken=""
+            hftoken_set=0
             [ $xon = 1 ] && set -x
             echo "Strata download failed. Check token access and retry with jadebox resume." >&2
             exit 1
         fi
-        [ $xon = 1 ] && set -x
         hftoken=""
+        hftoken_set=0
+        [ $xon = 1 ] && set -x
     fi
 
     log "Strata: ${MODEL_ID:-$STRATA_FAMILY-$STRATA_BUILD}, ${QWEN4_MAX_CTX} ctx (download + first load)"
