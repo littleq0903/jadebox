@@ -34,3 +34,6 @@ xcuserdata/
 .DS_Store
 .vscode/
 .idea/
+
+# Local agent config (omp)
+.omp/
