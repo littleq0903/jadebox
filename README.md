@@ -93,17 +93,20 @@ button for a running box that is not.
 
 ```mermaid
 flowchart LR
-    A["1 · jadebox create<br/><i>box up in ~4 s<br/>(no wait for a GPU)</i>"] --> B["2 · first-time setup<br/><i>~8 min: CUDA, tailnet,<br/>build jade, 36 GB weights</i>"]
+    A["1 · jadebox create<br/><i>box up in ~4 s<br/>(no wait for a GPU)</i>"] --> B["2 · first-time setup<br/><i>~7 min: tailnet, build jade,<br/>36 GB weights + drafter</i>"]
     B --> C["3 · jadebox omp<br/><i>becomes your agent's<br/>default model</i>"]
     C --> D["4 · omp just works<br/><i>no base URL, no key,<br/>no config to touch</i>"]
 ```
 
 Click **Create** (or `bin/jadebox create`). Pick the GPU; the Models tab sets which model id new boxes serve
 (default: the one the GPU's runtime derives). The box is up in seconds; the first-time setup then takes about
-8 minutes: it uploads the setup files and base setup (CUDA 13.2 is already on the box), joins your tailnet
-(including a one-time browser approval), builds jade, downloads ~36 GB of pinned, checksummed weights plus a
-drafter model, converts the weights on first start, and publishes the server to your tailnet. `bin/jadebox logs`
-follows it. If no GPU is free, the box waits in line — and you can leave the line (`jadebox cancel`).
+7 minutes: it uploads the setup files and base setup, joins your tailnet (including a one-time browser
+approval), builds jade, downloads ~36 GB of pinned, checksummed weights plus a drafter model, converts the
+weights on first start, and publishes the server to your tailnet. `bin/jadebox logs` follows it. If no GPU is
+free, the box waits in line — and you can leave the line (`jadebox cancel`).
+
+These numbers are one no-queue run on a jade GPU that already had CUDA 13.2; on a box without it, setup also
+installs the CUDA 13 toolkit first (`box/bootstrap.sh`), which adds a few minutes.
 
 Later starts are back in about a minute: the weights are already on disk and jade and Tailscale start at boot.
 
