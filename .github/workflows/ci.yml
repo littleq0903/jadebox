@@ -1,6 +1,6 @@
 name: CI
 
-# On-demand only for now: the macOS job runs on GitHub-hosted macos-14, which is costly.
+# On-demand only for now: the macOS job runs on GitHub-hosted macos-15, which is costly.
 # Restore push/PR triggers when we move to a self-hosted instabox macOS runner.
 on:
   workflow_dispatch:
@@ -29,7 +29,7 @@ jobs:
 
   swift:
     name: swift build + test + coverage
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
