@@ -78,7 +78,10 @@ known_gpu() { [ -n "$(gpu_field "$1" 2)" ]; }
 select_box() {
     BOX_NAME=$1
     STATE="$STATE_DIR/$BOX_NAME.json"
-    TS_HOSTNAME=$BOX_NAME
+    # The tailnet hostname is the box name unless the box actually joined under another one
+    # (a colliding name gets a -1/-2 suffix from Tailscale). Stored per box so ssh, status
+    # and delete all target the node the box really is; falls back to the box name.
+    TS_HOSTNAME=$(state_get tsHostname); [ -n "$TS_HOSTNAME" ] || TS_HOSTNAME=$BOX_NAME
     GPU=$(state_get gpu); [ -n "$GPU" ] || GPU=$DEFAULT_GPU
     TEMPLATE=$(gpu_field "$GPU" 2)
     HOURLY_USD=$(gpu_field "$GPU" 3)
@@ -287,8 +290,12 @@ cmd_tailscale_box() {
     kind=$(key_kind)
     st=$(box_json | jq -r '.state // empty' 2>/dev/null)
     if [ -n "$st" ]; then
+        # The box may have joined under a suffixed hostname; resolve it first so the peer
+        # lookup targets the node the box really is.
+        ts_sync_hostname
         peer=$(tailscale status --json 2>/dev/null |
-            jq -r --arg h "$TS_HOSTNAME" '[.Peer[]? | select(.HostName == $h)][0].Online // empty' 2>/dev/null)
+            jq -r --arg h "$TS_HOSTNAME" --arg b "$BOX_NAME" \
+                '[.Peer[]? | select(.HostName == $h or .DNSName == $b or .DNSName == ($h + "."))][0].Online // empty' 2>/dev/null)
     fi
     jq -n --arg state "$st" --arg peer "$peer" --arg key "$kind" \
         '{state: (if $state == "" then null else $state end),
@@ -296,13 +303,46 @@ cmd_tailscale_box() {
           credential: $key}'
 }
 
+# Records the hostname the box joined the tailnet under (stored per box in tsHostname) and sets
+# TS_TS_JOINED (nonempty while tailscaled is Running/Starting, empty otherwise) from the same probe.
+# A colliding name may have gained a -1/-2 suffix, and every later read (ssh, status, delete,
+# tailscale-box) must target that node, not the plain box name. The probe never fails the caller:
+# an unreachable box leaves the stored hostname alone and TS_TS_JOINED empty (nothing to clean up).
+TS_TS_JOINED=""
+ts_sync_hostname() {
+    local out dns be
+    # The box reports its own tailscale state as a JSON array [DNSName, BackendState] (pure ASCII:
+    # no tab or other separators that a shell parameter expansion might mangle across shells).
+    out=$(instabox exec "$BOX_NAME" --timeout 15 -- \
+        'tailscale status --json 2>/dev/null | jq -c "[.Self.DNSName // empty, .BackendState // empty]"' \
+        2>/dev/null | tr -d '\r' | head -1)
+    TS_TS_JOINED=""
+    dns=$(jq -r '.[0] // empty' <<<"$out" 2>/dev/null)
+    be=$(jq -r '.[1] // empty' <<<"$out" 2>/dev/null)
+    # A logged-in tailscaled is joined, even while DNSName is still empty (early boot): delete
+    # still has to clear the node. Only the hostname update below needs a real DNSName.
+    case "$be" in Running|Starting) TS_TS_JOINED=1 ;; esac
+    # A hostname recorded on an earlier run is authoritative: the node identity is fixed when the
+    # box joins, and a restart or a re-joined name must not silently repoint ssh/status/delete.
+    [ -n "$(state_get tsHostname)" ] && return 0
+    case "$dns" in
+        *.ts.net) TS_HOSTNAME=${dns%%.*} ;;
+        *) return 0 ;;
+    esac
+    # Stay quiet: status runs this on its JSON path and `run`-style callers (JadeBar, tests)
+    # capture stdout+stderr together; a hostname note would corrupt the JSON.
+    state_set tsHostname "$TS_HOSTNAME"
+}
+
 # Joins the selected box to the tailnet now (the machine row's Connect): the saved key if there is
 # one, else a browser login. Same path `provision` uses, safe to repeat.
 cmd_tailscale_up() {
     [ "$(box_json | jq -r .state 2>/dev/null)" = running ] || die "$BOX_NAME is not running"
+    ts_sync_hostname
     if ts_running; then say "$TS_HOSTNAME is already on the tailnet"; return 0; fi
     say "joining tailnet as $TS_HOSTNAME"
     tailscale_up || die "tailscale up failed"
+    ts_sync_hostname
     say "$TS_HOSTNAME joined the tailnet"
 }
 
@@ -509,9 +549,14 @@ provision() {
     instabox ssh "$BOX_NAME" -- 'bash ~/jadebox/bootstrap.sh base' >&2 ||
         { state_set phase failed; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
 
+    # Record which hostname the box actually joined under: a name that already exists on the
+    # tailnet makes Tailscale add a -1/-2 suffix, and every later read (ssh, status, delete)
+    # must target that node, not the plain box name.
+    ts_sync_hostname
     if ts_running; then say "$TS_HOSTNAME is already on the tailnet"; else
         say "joining tailnet as $TS_HOSTNAME"
         tailscale_up || { state_set phase failed; die "tailscale up failed"; }
+        ts_sync_hostname
     fi
 
     if [ "$RUNTIME" = strata ]; then say "starting Strata setup in the background ($STRATA_BUILD download + first load)"
@@ -595,8 +640,15 @@ cmd_delete() {
     [ "${1:-}" = "--yes" ] || die "delete removes the box, its weights and its tailnet node: pass --yes"
     local st; st=$(box_json | jq -r .state)
     if [ "$st" = running ]; then
-        say "removing $TS_HOSTNAME from the tailnet"
-        instabox exec "$BOX_NAME" --timeout 30 -- 'sudo tailscale logout' >&2 || true
+        # One in-box probe: the hostname the box actually joined under (it may carry a -1/-2
+        # suffix, so every later read targets that node) and whether tailscaled is logged in.
+        # A box that never joined the tailnet has no node to clear, so the logout is skipped;
+        # the logout runs inside this box, so only its own node can ever be affected.
+        ts_sync_hostname
+        if [ -n "$TS_TS_JOINED" ]; then
+            say "removing $TS_HOSTNAME from the tailnet"
+            instabox exec "$BOX_NAME" --timeout 30 -- 'sudo tailscale logout' >&2 || true
+        fi
     fi
     instabox rm --yes "$BOX_NAME" >&2 && forget_box
 }
@@ -761,6 +813,9 @@ cmd_status() {
     if [ "$st" = running ]; then
         setup_status; setup=$SETUP
         if [ "$setup" != running ] && [ "$setup" != failed ]; then
+            # A box that joined under a suffixed hostname: keep sshHost pointed at the node it
+            # really is. Best-effort: a failing probe changes nothing.
+            ts_sync_hostname
             ep=$(endpoint)
             if [ -n "$ep" ] && curl -fsS -o /dev/null --max-time 4 "${ep%/v1}/health" 2>/dev/null; then
                 health=1
@@ -859,6 +914,8 @@ cmd_logs() {
 
 cmd_ssh() {
     local user; user=$(box_json | jq -r '.guestUser // "user"')
+    # The box may have joined under a suffixed hostname; resolve it before looking it up.
+    ts_sync_hostname
     if tailscale status --json 2>/dev/null | jq -e --arg h "$TS_HOSTNAME" \
         '[.Peer[]? | select(.HostName == $h and .Online)] | length > 0' >/dev/null; then
         exec ssh "$user@$TS_HOSTNAME" "$@"

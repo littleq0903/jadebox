@@ -22,12 +22,21 @@ setup_stubs() {
     #   STUB_JOB_NULL=1        -> the background job returns {"jobId":null} (malformed response)
     #   STUB_BOOTSTRAP_ARGS    -> when set, every exec appends its argv to this file (assertions)
     #   STUB_PUSH_LOG          -> when set, `push` appends the payload's file names to this file
+    #   STUB_TS_HOSTNAME       -> the hostname the in-box tailscale probe reports (ts_sync_hostname);
+    #                              reported as an FQDN "<name>.ts.net", as tailscale's DNSName really is
+    #   STUB_TS_STATE           -> the in-box tailscaled BackendState (default: Running)
+    #   STUB_TS_LOGOUT_LOG     -> when set, a `sudo tailscale logout` exec appends its name to this file
+    # Stateful box lifecycle, tracked in $HOME/.stub-instabox/state:
+    #   stop NAME              -> records the box as stopped (later `get` reports state "stopped")
+    #   rm NAME                -> records the box as gone (later `get` exits 1, as instabox does)
     # The stubs source this file by absolute path so they work regardless of cwd or HOME.
     local self; self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
     cat >"$HOME/bin/instabox" <<STUB
 #!/usr/bin/env bash
 # shellcheck source=/dev/null
 . "$self"
+STUB_STATE_DIR="$HOME/.stub-instabox"
+mkdir -p "\$STUB_STATE_DIR"
 stub_instabox "\$@"
 STUB
     # --- fake security (Keychain) ----------------------------------------------
@@ -53,13 +62,27 @@ STUB
 }
 
 # The fake instabox CLI body (sourced by the $HOME/bin/instabox stub).
+# Box lifecycle state lives in $STUB_STATE_DIR/state (set by the stub wrapper) so stop/rm are
+# observable by a later `get` within the same test.
+stub_box_state() { [ -f "$STUB_STATE_DIR/state" ] && cat "$STUB_STATE_DIR/state" 2>/dev/null; }
+stub_set_box_state() { printf '%s\n' "$2" >"$STUB_STATE_DIR/state"; }
+
 stub_instabox() {
     case "${1:-}" in
         get)
             case "${2:-}" in
-                live-*) printf '{"name":"%s","state":"running","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}\n' "$2"; exit 0 ;;
+                live-*)
+                    case "$(stub_box_state)" in
+                        gone) exit 1 ;;
+                        stopped) printf '{"name":"%s","state":"stopped","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}\n' "$2"; exit 0 ;;
+                    esac
+                    printf '{"name":"%s","state":"running","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}\n' "$2"; exit 0 ;;
                 *) exit 1 ;;
             esac ;;
+        stop) stub_set_box_state "${2:-}" stopped; exit 0 ;;
+        rm)
+            # jadebox calls `instabox rm --yes NAME`: take the last argument as the box name.
+            stub_set_box_state "${@: -1}" gone; exit 0 ;;
         ls)
             printf '[{"name":"live-1","state":"running","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}]\n' ;;
         exec)
@@ -67,6 +90,16 @@ stub_instabox() {
                 printf '%s\n' "$*" >>"$STUB_BOOTSTRAP_ARGS"
             fi
             case "$*" in
+                *DNSName*)
+                    # The in-box tailscale probe (ts_sync_hostname): a JSON array [DNSName, BackendState]
+                    # (pure ASCII, no separators to mangle). STUB_TS_HOSTNAME / STUB_TS_STATE override
+                    # what the box reports; an empty STUB_TS_HOSTNAME means "no tailscale state at all".
+                    # tailscale's Self.DNSName is an FQDN ("<host>.<tailnet>.ts.net"), so the stub reports
+                    # "<name>.ts.net" — jadebox strips the domain to recover the hostname.
+                    # Must come before the BackendState case: the probe's argv mentions BackendState too.
+                    stub_dns=""
+                    [ -n "${STUB_TS_HOSTNAME-}" ] && stub_dns="${STUB_TS_HOSTNAME}.ts.net"
+                    printf '%s\n' "$(jq -cn --arg d "$stub_dns" --arg s "${STUB_TS_STATE:-Running}" '[$d, $s]')" ;;
                 *BackendState*) printf 'Running\n' ;;
                 *mktemp*)
                     [ "${STUB_HF_ALLOC_FAIL:-0}" = 1 ] && exit 1
@@ -82,6 +115,10 @@ stub_instabox() {
                     else
                         printf '{"jobId":"stub-job-1"}\n'
                     fi ;;
+                *"tailscale logout"*)
+                    # Record which box the logout targeted (the exec arg carries the box name).
+                    [ -n "${STUB_TS_LOGOUT_LOG:-}" ] && printf '%s\n' "$2" >>"$STUB_TS_LOGOUT_LOG"
+                    exit 0 ;;
                 *) exit 0 ;;
             esac ;;
         gpu) printf '{"entries":[]}\n' ;;

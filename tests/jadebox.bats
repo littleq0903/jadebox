@@ -410,6 +410,97 @@ teardown() {
     [ -z "$output" ]
 }
 
+# --- delete: tailnet node cleanup ---------------------------------------------
+# `instabox` is stubbed: the logout exec is recorded in STUB_TS_LOGOUT_LOG, never executed.
+# live-* boxes are running in the stub's instabox; everything else is not.
+
+@test "delete --yes logs out a running box's tailnet node and forgets the box" {
+    export STUB_TS_LOGOUT_LOG="$HOME/logout.log"
+    run "$REPO/bin/jadebox" --box live-1 delete --yes
+    [ "$status" -eq 0 ]
+    # The box's own node is removed, and only that box is targeted (the stub records $2).
+    [ "$(cat "$HOME/logout.log")" = "live-1" ]
+    [ ! -f "$HOME/.config/instabox-llm/live-1.json" ]
+}
+
+@test "delete --yes skips the logout for a box that never joined the tailnet" {
+    export STUB_TS_LOGOUT_LOG="$HOME/logout.log"
+    # A box that never joined reports BackendState NoState and no DNSName: nothing to clear.
+    export STUB_TS_HOSTNAME="" STUB_TS_STATE="NoState"
+    run "$REPO/bin/jadebox" --box live-1 delete --yes
+    [ "$status" -eq 0 ]
+    [ ! -f "$HOME/logout.log" ]
+}
+
+@test "delete --yes skips the logout for a stopped box" {
+    export STUB_TS_LOGOUT_LOG="$HOME/logout.log"
+    run "$REPO/bin/jadebox" --box live-1 stop
+    run "$REPO/bin/jadebox" --box live-1 delete --yes
+    [ "$status" -eq 0 ]
+    [ ! -f "$HOME/logout.log" ]
+}
+
+@test "delete --yes does not hang or fail when the health check cannot reach the endpoint" {
+    # A fake curl keeps the health check from reaching the network; deletion must proceed anyway.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 7\n' >"$HOME/fakebin/curl"
+    chmod +x "$HOME/fakebin/curl"
+    export PATH="$HOME/fakebin:$PATH" STUB_TS_LOGOUT_LOG="$HOME/logout.log"
+    run "$REPO/bin/jadebox" --box live-1 delete --yes
+    [ "$status" -eq 0 ]
+    [ ! -f "$HOME/.config/instabox-llm/live-1.json" ]
+}
+
+@test "delete --yes of a box joined under a suffixed hostname still removes its tailnet node" {
+    # The box joined as live-1-2 (a colliding name got a -2 suffix); delete must resolve the
+    # real hostname, log the box out, and drop the state file. The logout is still the box's
+    # own node, and the suffix is recorded in the state file before it is removed.
+    mkdir -p "$HOME/.config/instabox-llm"
+    export STUB_TS_LOGOUT_LOG="$HOME/logout.log"
+    export STUB_TS_HOSTNAME="live-1-2"
+    run "$REPO/bin/jadebox" --box live-1 delete --yes
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/logout.log")" = "live-1" ]
+    [ ! -f "$HOME/.config/instabox-llm/live-1.json" ]
+}
+
+# --- tailnet hostname suffixes --------------------------------------------------
+# A box that joins under a colliding name gets a -1/-2 suffix; the suffix is recorded per box
+# (tsHostname) and every hostname-targeted read uses it.
+
+@test "status records a suffixed tailnet hostname and reports it as sshHost" {
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"ready"}\n' >"$HOME/.config/instabox-llm/live-1.json"
+    export STUB_TS_HOSTNAME="live-1-2"
+    run "$REPO/bin/jadebox" --box live-1 status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .sshHost <<<"$output")" = "live-1-2" ]
+    [ "$(jq -r .tsHostname "$HOME/.config/instabox-llm/live-1.json")" = "live-1-2" ]
+}
+
+@test "status of a plain-named box records the hostname and keeps sshHost as the box name" {
+    # A healthy box joined under its own name reports its FQDN; the domain is stripped, so
+    # tsHostname equals the box name and sshHost stays the box name.
+    export STUB_TS_HOSTNAME="live-1"
+    run "$REPO/bin/jadebox" --box live-1 status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .sshHost <<<"$output")" = "live-1" ]
+    [ "$(jq -r .tsHostname "$HOME/.config/instabox-llm/live-1.json")" = "live-1" ]
+}
+
+@test "a stored tsHostname is used without re-probing the box" {
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"ready","tsHostname":"live-1-2"}\n' >"$HOME/.config/instabox-llm/live-1.json"
+    run "$REPO/bin/jadebox" --box live-1 status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .sshHost <<<"$output")" = "live-1-2" ]
+    # The stored name survives even when the box now reports a different one (a restart can rename).
+    export STUB_TS_HOSTNAME="live-1-3"
+    run "$REPO/bin/jadebox" --box live-1 status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .sshHost <<<"$output")" = "live-1-2" ]
+}
+
 # --- usage ---------------------------------------------------------------------
 
 @test "no command prints usage and exits 2" {
