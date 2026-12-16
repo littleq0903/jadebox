@@ -226,6 +226,17 @@ struct ProviderToggleState: Equatable {
         return [client.rawValue]
     }
 
+    /// The user asked to make `client`'s registered model the app's global default
+    /// (`jadebox omp --default`). Returns the command to run now, or nil when nothing
+    /// should run: only omp has a global default, and the command needs an endpoint.
+    /// Unlike `request`, a failure is simply not retried — the user clicks again.
+    mutating func setAsDefault(_ client: ProviderClient, status: BoxStatusProviderState) -> [String]? {
+        guard client == .omp else { return nil }
+        requestSeq[client, default: 0] += 1
+        guard let ep = status.endpoint, !ep.isEmpty else { return nil }
+        return [client.rawValue, "--default"]
+    }
+
     /// The command for `client` finished (success or failure): clear the running marker.
     mutating func finish(_ client: ProviderClient) {
         running[client] = nil
