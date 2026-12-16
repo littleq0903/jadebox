@@ -538,6 +538,9 @@ provision() {
             printf '%s=%q\n' "$v" "${!v}"
         done
         printf 'QWEN4_MAX_CTX=%q\n' "$CTX"
+        # The hostname the endpoint is reached under, for Strata's DNS-rebinding allowlist
+        # (phase_strata writes it into the boot service's environment; it survives re-runs).
+        printf 'STRATA_HOST=%q\n' "$TS_HOSTNAME"
     } >"$tmp/jadebox/box.env"
 
     say "uploading bootstrap"
