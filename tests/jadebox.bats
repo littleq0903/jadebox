@@ -470,6 +470,94 @@ teardown() {
     [ ! -d "$dir" ] || true   # a missing FIFO is not cleaned up; the directory stays
 }
 
+@test "phase_strata stops at a failed strata launch instead of polling /health" {
+    # Real failure, 2026-12-16 on a systemd RTX 4090 box: Strata exited non-zero because the
+    # engine download failed; the script continued to write the boot service and then burned
+    # wait_health's 30-minute poll. It must stop at the launch instead: exit non-zero, never
+    # poll, and never leave an install marker behind.
+    local dir="$HOME/hf-phase-launchfail" src="$HOME/fake-strata4/src"
+    mkdir -p "$dir" "$src/bin" "$src/strata_cli/launch" "$src/strata_control" "$src/models"
+    mkfifo "$dir/input"
+    # Same mock strata as the token-leak test, but `launch` touches a marker before failing so
+    # the test can assert the script passed the launch and still stopped.
+    cat >"$src/bin/strata" <<'SH'
+#!/bin/sh
+case "${1:-}" in
+    launch) touch "$HOME/launched.marker"; exit 43 ;;
+    *) exit 0 ;;
+esac
+SH
+    chmod +x "$src/bin/strata"
+    # strata_auth_setup runs the bundle's setup.py via the interpreter; give it the minimal
+    # bundle the other phase_strata tests use so the install-only download succeeds.
+    cat >"$src/setup.py" <<'PY'
+import os, sys
+assert os.environ.get("HF_TOKEN", "").startswith("hf_"), "HF_TOKEN missing"
+assert os.environ.get("STRATA_CONTROL_INSTALL") == "1", "STRATA_CONTROL_INSTALL missing"
+assert "--no-start" in sys.argv, "--no-start missing"
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "downloaded"), "w").write("ok")
+PY
+    : >"$src/strata_cli/__init__.py"
+    : >"$src/strata_cli/launch/__init__.py"
+    cat >"$src/strata_cli/launch/catalog.py" <<'PY'
+import os
+class Catalog:
+    @property
+    def root(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "models")
+PY
+    : >"$src/strata_control/__init__.py"
+    cat >"$src/strata_control/transfer.py" <<'PY'
+import os
+def hf_auth_headers(headers, url):
+    tok = os.environ.get("HF_TOKEN")
+    if tok and "huggingface.co" in url:
+        return {**headers, "Authorization": f"Bearer {tok}"}
+    return dict(headers)
+PY
+    (
+        exec 3>"$dir/input"
+        printf 'hf_FakeLaunchFail789\n' >&3
+        exec 3>&-
+    ) &
+    local wpid=$!
+    mkdir -p "$HOME/boxrun"
+    cp "$REPO/box/bootstrap.sh" "$REPO/box/strata-auth.sh" "$HOME/boxrun/"
+    cat >"$HOME/boxrun/box.env" <<ENV
+MODEL_ID=qwen4-35b-a3b
+STRATA_FAMILY=qwen4-35b-a3b
+STRATA_BUILD=Balanced
+QWEN4_MAX_CTX=262144
+JADE_PORT=8080
+JADE_MODEL_ID=qwen4-35b-a3b
+STRATA_INSTALL=https://example.invalid/install.sh
+ENV
+    # Fake curl/systemctl/tailscale/sudo: if the script ever got past the failed launch, these
+    # let it run on quickly instead of hanging; the run must still end at the launch with
+    # exit 1, which the assertions below check.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/curl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/systemctl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/tailscale"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/sudo"
+    chmod +x "$HOME/fakebin/curl" "$HOME/fakebin/systemctl" "$HOME/fakebin/tailscale" "$HOME/fakebin/sudo"
+    local rc=0
+    PATH="$HOME/fakebin:$src/bin:$PATH" timeout 30 bash "$HOME/boxrun/bootstrap.sh" strata "$dir" \
+        >"$HOME/phase2-out.txt" 2>&1 || rc=$?
+    wait "$wpid" 2>/dev/null || true
+    # The script stopped at the failed launch: bootstrap's own exit 1, not strata's 43, and
+    # not a timeout (which would mean it kept polling /health).
+    [ "$rc" -eq 1 ]
+    [ "$rc" -ne 43 ]
+    # The launch ran, then the script stopped: no service written, no idle-stop install.
+    [ -f "$HOME/launched.marker" ]
+    [ ! -f "$HOME/.jadebox/endpoint" ]
+    [ ! -f "$HOME/.jadebox/ready" ]
+    # The operator sees the engine/download hint, not silence.
+    grep -qi "engine" "$HOME/phase2-out.txt"
+    # The failed launch left the downloaded model in place: a re-run keeps it (idempotency).
+    [ -f "$src/models/downloaded" ]
+}
 @test "strata_auth_setup fails when the bundle lacks the authenticated-setup support" {
     # A mock Terminal tree without setup.py: the install-only path must fail closed.
     local fake="$HOME/fake-strata"
@@ -554,16 +642,17 @@ ENV
     printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/tailscale"
     printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/sudo"
     chmod +x "$HOME/fakebin/systemctl" "$HOME/fakebin/tailscale" "$HOME/fakebin/sudo"
-    # Run synchronously: the script exits 42 when the mock strata's launch fails, which happens
-    # after the download. The exec >(tee ...) process substitution can keep the pipe open past
-    # the script's exit, so bound the wait with timeout but never kill anything globally.
+    # Run synchronously: the mock strata's launch fails, which happens after the download; the
+    # script stops there with exit 1 (see the launch-failure test). The exec >(tee ...) process
+    # substitution can keep the pipe open past the script's exit, so bound the wait with
+    # timeout but never kill anything globally.
     local rc=0
     PATH="$HOME/fakebin:$src/bin:$PATH" timeout 30 bash -x "$HOME/boxrun/bootstrap.sh" strata "$dir" \
         >"$HOME/phase-out.txt" 2>"$trace" || rc=$?
     wait "$wpid" 2>/dev/null || true
-    # The script ended exactly at the mock strata's launch failure (exit 42): not a timeout,
-    # not a hang, not an earlier error.
-    [ "$rc" -eq 42 ]
+    # The script ended exactly at the mock strata's launch failure: not a timeout, not a hang,
+    # not an earlier error.
+    [ "$rc" -eq 1 ]
     # The token must not appear anywhere in the trace or output.
     ! grep -qi "FakePhaseLeak" "$trace"
     ! grep -qi "FakePhaseLeak" "$HOME/phase-out.txt"
