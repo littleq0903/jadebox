@@ -351,11 +351,12 @@ cmd_tailscale_up() {
 # JSON file directly in STATE_DIR (default_box would read it as a box).
 PROVIDERS_RB="$ROOT/bin/providers.rb"
 
-# provider_config ACTION [EP MODEL_ID CTX GPU_TITLE RUNTIME] — all positional args quoted.
+# provider_config ACTION [EP MODEL_ID CTX GPU_TITLE RUNTIME [SET_DEFAULT]] — all positional args quoted.
+# SET_DEFAULT ("1") only applies to omp-on: also point the app's global default at this box's model.
 # Prints the helper's JSON on stdout; on a missing Ruby, status degrades to error for
 # both columns and mutations fail with a fixed message.
 provider_config() {
-    local action=$1 ep=${2:-} model=${3:-} ctx=${4:-} title=${5:-} runtime=${6:-}
+    local action=$1 ep=${2:-} model=${3:-} ctx=${4:-} title=${5:-} runtime=${6:-} setdef=${7:-}
     if [ ! -x /usr/bin/ruby ] && ! command -v ruby >/dev/null 2>&1; then
         case "$action" in
             status) printf '{"omp":{"state":"error"},"openbot":{"state":"error"}}' ;;
@@ -365,7 +366,7 @@ provider_config() {
     fi
     local ruby_bin=/usr/bin/ruby
     command -v /usr/bin/ruby >/dev/null 2>&1 || ruby_bin=$(command -v ruby)
-    "$ruby_bin" "$PROVIDERS_RB" "$action" "$BOX_NAME" "$ep" "$model" "$ctx" "$title" "$runtime"
+    "$ruby_bin" "$PROVIDERS_RB" "$action" "$BOX_NAME" "$ep" "$model" "$ctx" "$title" "$runtime" "$setdef"
 }
 
 # Joins the box to the tailnet: OAuth client secret or auth key from Keychain (on stdin, never in argv),
@@ -983,10 +984,9 @@ cmd_pi_config() {
                                      high: "high", xhigh: "xhigh", max: "xhigh"}}]}}}'
 }
 
-# omp (oh-my-pi) and OpenBot model providers: `omp [on|off]`, `openbot [on|off]`.
+# omp (oh-my-pi) and OpenBot model providers: `omp [on|off] [--default]`, `openbot [on|off]`.
 # Both go through bin/providers.rb, which owns the app config, the ownership records
 # in STATE_DIR/providers/, backups, validation and the OpenBot running-app check.
-# Argument parsing is shared: on (default), off, or an explicit "on"; anything else is usage.
 provider_args() { # $1 = app name for the usage line; rest = args
     local app=$1; shift
     case "${1:-on}" in
@@ -997,18 +997,36 @@ provider_args() { # $1 = app name for the usage line; rest = args
 }
 
 cmd_omp() {
-    provider_args omp "$@"
-    local mode=${1:-on} out rc=0
+    # omp parses its own args: on (default), off, and --default (register AND make the
+    # box the global default model — the old behavior; plain on only registers the model
+    # as selectable). --default may come before or after the mode; off never takes it.
+    local mode="" setdef=0 a
+    for a in "$@"; do
+        case "$a" in
+            on|off) mode=$a ;;
+            --default) setdef=1 ;;
+            *) die "omp: unexpected argument $a" ;;
+        esac
+    done
+    mode=${mode:-on}
+    if [ "$setdef" = 1 ] && [ "$mode" = off ]; then
+        die "omp: --default only applies to on"
+    fi
+    local out rc=0
     if [ "$mode" = off ]; then
         out=$(provider_config omp-off) || rc=$?
     else
         local ep; ep=$(endpoint)
         [ -n "$ep" ] || die "no endpoint yet: wait until setup is done"
-        out=$(provider_config omp-on "$ep" "$MODEL_ID" "$CTX" "$GPU_TITLE" "$RUNTIME") || rc=$?
+        out=$(provider_config omp-on "$ep" "$MODEL_ID" "$CTX" "$GPU_TITLE" "$RUNTIME" "$setdef") || rc=$?
         [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
         local state; state=$(jq -r '.state // empty' <<<"$out")
         [ "$state" = on ] || { printf '%s\n' "$out" >&2; return 1; }
-        say "omp default is now instabox/$MODEL_ID at $ep (jadebox omp off restores it)"
+        if [ "$setdef" = 1 ]; then
+            say "omp default is now instabox/$MODEL_ID at $ep (jadebox omp off restores it)"
+        else
+            say "omp can now select instabox/$MODEL_ID at $ep (add --default to make it the global default; jadebox omp off removes it)"
+        fi
         return 0
     fi
     [ $rc = 0 ] || { printf '%s\n' "$out" >&2; return 1; }
@@ -1056,7 +1074,7 @@ usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else t
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
-  omp [on|off]       add this box as omp's provider and default (off: remove it, restore the old default)
+  omp [on|off] [--default]  add this box's model to omp (off: remove it); --default also makes it omp's global default, off restores the old one
   openbot [on|off]   add this box to OpenBot's custom providers (off: remove it; quit OpenBot first)
   diag               write a debug report (Mac log, instabox logs, box logs) and print its path
 log of every action: ~/.config/instabox-llm/logs/jadebox.log

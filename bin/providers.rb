@@ -6,8 +6,10 @@ require "fileutils"
 
 # providers.rb — shared provider config for omp and OpenBot, driven by bin/jadebox.
 #
-# Usage: ruby providers.rb ACTION BOX_NAME ENDPOINT MODEL_ID CTX GPU_TITLE RUNTIME
+# Usage: ruby providers.rb ACTION BOX_NAME ENDPOINT MODEL_ID CTX GPU_TITLE RUNTIME [SET_DEFAULT]
 #   ACTION: status | omp-on | omp-off | openbot-on | openbot-off
+#   SET_DEFAULT (omp-on only): "1" also points modelRoles.default at this box's model;
+#   the default (absent or "0") only registers/updates the provider block.
 #
 # Prints one JSON object on stdout. Exit 0 on success, 1 on a fixed short error message
 # (also printed as JSON {"error": "..."}). Never prints file contents, secrets or parser text.
@@ -619,56 +621,61 @@ def omp_on(endpoint)
     end
   end
 
-  # --- config.yml: set modelRoles.default ---
+  # --- config.yml: optionally set modelRoles.default ---
+  # Default mode only registers the provider block and leaves the global default
+  # alone; --default (SET_DEFAULT) also points modelRoles.default at this box's
+  # model, recording the restore point off needs.
   cfg_lines = cfg_src.lines
-  role_pair = find_pair(cfg_root, "modelRoles")
-  prev_default = nil
-  created_roles = false
-  # An empty flow mapping ("modelRoles: {}") may be expanded into a block mapping:
-  # drop the "{}" and insert the default key under the existing key line.
-  expanded_roles = false
-  if role_pair && role_pair[1].mapping? && role_pair[1].style == 2 && role_pair[1].children.empty?
-    rk = role_pair[0]
-    l = rk.start_line
-    cfg_lines[l] = cfg_lines[l].sub(/\{[^}]*\}\s*$/, "") + "\n"
-    cfg_lines.insert(l + 1, "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
-    created_roles = true
-    expanded_roles = true
-  end
-  if role_pair.nil? && !expanded_roles
-    # Create modelRoles mapping. Insert before the first top-level key, or append.
+  if SET_DEFAULT
+    role_pair = find_pair(cfg_root, "modelRoles")
     prev_default = nil
-    created_roles = true
-    insert_at = cfg_root.children.length >= 2 ? cfg_root.children[0].start_line : cfg_lines.length
-    cfg_lines.insert(insert_at, "modelRoles:\n", "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
-  elsif !expanded_roles
-    rk, rv = role_pair
-    default_pair = find_pair(rv, "default")
-    if default_pair.nil?
+    created_roles = false
+    # An empty flow mapping ("modelRoles: {}") may be expanded into a block mapping:
+    # drop the "{}" and insert the default key under the existing key line.
+    expanded_roles = false
+    if role_pair && role_pair[1].mapping? && role_pair[1].style == 2 && role_pair[1].children.empty?
+      rk = role_pair[0]
+      l = rk.start_line
+      cfg_lines[l] = cfg_lines[l].sub(/\{[^}]*\}\s*$/, "") + "\n"
+      cfg_lines.insert(l + 1, "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
       created_roles = true
-      # Insert default as the first key of modelRoles.
-      insert_at = rv.start_line + 1
-      indent = "  "
-      if rv.children.length >= 2
-        first_key = rv.children[0]
-        indent = " " * first_key.start_column if first_key.is_a?(Psych::Nodes::Scalar)
-      end
-      cfg_lines.insert(insert_at, "#{indent}default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
-    else
-      dk, dv = default_pair
-      prev_default = dv.value
-      # Replacing the default value scalar text in place.
-      l = dv.start_line
-      line = cfg_lines[l]
-      cfg_lines[l] = line[0, dv.start_column] + yaml_str("instabox/#{MODEL_ID}") + line[dv.end_column..]
+      expanded_roles = true
     end
-  end
-  # Adopting a legacy cmd_omp setup: the current default is already ours
-  # (instabox/<model>), so the restore point is whatever the old tool recorded —
-  # the legacy file or the box state — not the value we are about to overwrite.
-  if adopted_legacy && prev_default.to_s.start_with?("instabox/")
-    legacy_val0, = legacy_prev_default
-    prev_default = legacy_val0 if legacy_val0 && !legacy_val0.to_s.empty?
+    if role_pair.nil? && !expanded_roles
+      # Create modelRoles mapping. Insert before the first top-level key, or append.
+      prev_default = nil
+      created_roles = true
+      insert_at = cfg_root.children.length >= 2 ? cfg_root.children[0].start_line : cfg_lines.length
+      cfg_lines.insert(insert_at, "modelRoles:\n", "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
+    elsif !expanded_roles
+      rk, rv = role_pair
+      default_pair = find_pair(rv, "default")
+      if default_pair.nil?
+        created_roles = true
+        # Insert default as the first key of modelRoles.
+        insert_at = rv.start_line + 1
+        indent = "  "
+        if rv.children.length >= 2
+          first_key = rv.children[0]
+          indent = " " * first_key.start_column if first_key.is_a?(Psych::Nodes::Scalar)
+        end
+        cfg_lines.insert(insert_at, "#{indent}default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
+      else
+        dk, dv = default_pair
+        prev_default = dv.value
+        # Replacing the default value scalar text in place.
+        l = dv.start_line
+        line = cfg_lines[l]
+        cfg_lines[l] = line[0, dv.start_column] + yaml_str("instabox/#{MODEL_ID}") + line[dv.end_column..]
+      end
+    end
+    # Adopting a legacy cmd_omp setup: the current default is already ours
+    # (instabox/<model>), so the restore point is whatever the old tool recorded —
+    # the legacy file or the box state — not the value we are about to overwrite.
+    if adopted_legacy && prev_default.to_s.start_with?("instabox/")
+      legacy_val0, = legacy_prev_default
+      prev_default = legacy_val0 if legacy_val0 && !legacy_val0.to_s.empty?
+    end
   end
   new_cfg = cfg_lines.join
 
@@ -720,7 +727,9 @@ def omp_on(endpoint)
   # Consume a legacy restore point once we have successfully taken over.
   legacy_val, legacy_path = legacy_prev_default
   FileUtils.rm_f(legacy_path) if legacy_val
-  { "state" => "on", "ompDefault" => true }
+  # ompDefault reports whether the global default now points at this registration:
+  # only --default made it so; plain registration leaves the user's default alone.
+  { "state" => "on", "ompDefault" => SET_DEFAULT }
 end
 
 def prov_pair_created?(old_src, new_src)
@@ -886,6 +895,8 @@ MODEL_ID = ARGV[3]
 CTX = ARGV[4]
 GPU_TITLE = ARGV[5]
 RUNTIME = ARGV[6]
+# omp-on only: register the provider and make it the global default model.
+SET_DEFAULT = ARGV[7] == "1"
 
 # Mutations are serialized with an exclusive lock on a lock file in the providers
 # directory (macOS has no flock(1); Ruby's File#flock is portable). Status only reads.

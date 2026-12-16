@@ -55,8 +55,8 @@ CLI) to create, watch, use and delete those boxes.
   Models tab that sets the default model each new box serves, and a box tab that shows state, endpoint, speed and
   session cost, and starts, stops, creates and deletes the box. Sounds and a notification when it is ready.
 - **Cost guard**: the box powers itself off after 60 idle minutes (no requests, no GPU load, no SSH session).
-- **Agent hand-off**: one switch makes it the default model in [omp](https://github.com/can1357/oh-my-pi); one
-  command prints a [pi](https://github.com/badlogic/pi) provider block.
+- **Agent hand-off**: one command adds it as a model in [omp](https://github.com/can1357/oh-my-pi) (`--default`
+  makes it the global default); one command prints a [pi](https://github.com/badlogic/pi) provider block.
 
 ## Your flow, step by step
 
@@ -94,7 +94,7 @@ button for a running box that is not.
 ```mermaid
 flowchart LR
     A["1 · jadebox create<br/><i>box up in ~4 s<br/>(no wait for a GPU)</i>"] --> B["2 · first-time setup<br/><i>~7 min: tailnet, build jade,<br/>36 GB weights + drafter</i>"]
-    B --> C["3 · jadebox omp<br/><i>becomes your agent's<br/>default model</i>"]
+    B --> C["3 · jadebox omp<br/><i>becomes a model your agent<br/>can select (--default: its default)</i>"]
     C --> D["4 · omp just works<br/><i>no base URL, no key,<br/>no config to touch</i>"]
 ```
 
@@ -116,8 +116,9 @@ Later starts are back in about a minute: the weights are already on disk and jad
 
 ### 4. Use it
 
-When the menu bar icon turns green, the box is ready. Copy the endpoint from the box tab, or flip **omp default**
-to make it your agent's default model. Then call it like any OpenAI API:
+When the menu bar icon turns green, the box is ready. Copy the endpoint from the box tab, or flip **omp**
+to add the box as a model your agent can select (`jadebox omp --default` makes it the global default).
+Then call it like any OpenAI API:
 
 ```bash
 curl https://jade-5090.<tailnet>.ts.net/v1/chat/completions -H 'Content-Type: application/json' -d '{
@@ -183,7 +184,7 @@ bin/jadebox endpoint          # print the base URL
 bin/jadebox tailscale         # this Mac's tailnet account and the credential new boxes will use
 bin/jadebox tailscale-box     # this box's tailnet state and how it joined
 bin/jadebox tailscale-up      # join this box to the tailnet now
-bin/jadebox omp [off]         # make this box omp's default model (provider "instabox"), or restore the previous one
+bin/jadebox omp [off] [--default]  # add this box's model to omp (provider "instabox"); --default also makes it omp's global default
 bin/jadebox pi-config         # pi provider JSON
 bin/jadebox diag              # one debug report: Mac action log, instabox console/operations, box logs
 bin/jadebox delete --yes      # remove the box, its weights and its tailnet node
