@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Tailnet hostname resolution: a box whose name collides on the tailnet joins
+  under a `-1`/`-2` suffix Tailscale assigns; JadeBox now probes the box once
+  for the hostname it really joined under, stores it per box (`tsHostname`),
+  and points `ssh`, `status`, `delete`, `tailscale-box` and `tailscale-up` at
+  that node instead of the plain box name. A stored hostname is authoritative:
+  node identity is fixed when the box joins, so a restart never silently
+  repoints the reads. (`b6db67b`, 2026-12-16)
+- `jadebox delete --yes` now logs the box's own Tailscale node out before
+  removing it when tailscaled is logged in (Running/Starting), so deleting a
+  box also clears its tailnet entry; boxes that never joined are skipped. The
+  logout runs inside the box, so only its own node can be affected. (`b6db67b`,
+  2026-12-16)
 - Model providers: per-box switches to add the box's model to **omp** (as the
   default model) and to **OpenBot** (standard app only, as a custom provider).
   `jadebox omp` / `jadebox openbot` register; `omp off` / `openbot off` remove
