@@ -117,6 +117,24 @@ wait_health() { # service
     return 1
 }
 
+# Strata's DNS-rebinding Host check (0.1.38+) answers 403 to any request whose Host header is not
+# localhost/an IP/a name in allowed_hosts — which is exactly what the tailnet endpoint's Host is, so
+# a box that never allowed its own hostname serves 403 on /health and /v1/models while the engine is
+# fine. The tailnet hostname is only known after tailscale up (box.env carries it as STRATA_HOST).
+# STRATA_ALLOWED_HOSTS is read by the server from its environment (serve/server_parts/http_api.py:
+# allowed_hosts_of merges the config key and this comma-separated env), and the boot service below
+# carries it in its own environment, so a re-run of bootstrap.sh strata never loses it — unlike the
+# run config, which `strata launch` re-derives and rewrites on every start (launch/<name>.json).
+# strata_prefix STRATA_ARGS...: run a strata command with the allowlist in its environment (empty
+# when STRATA_HOST is unset, so a box that never joined keeps the plain command).
+strata_prefix() {
+    if [ -n "${STRATA_HOST:-}" ]; then
+        env "STRATA_ALLOWED_HOSTS=$STRATA_HOST" "$@"
+    else
+        "$@"
+    fi
+}
+
 phase_jade() {
     log "jade source"
     if [ -d ~/jade/.git ]; then
@@ -203,7 +221,7 @@ phase_strata() {
     fi
 
     log "Strata: ${MODEL_ID:-$STRATA_FAMILY-$STRATA_BUILD}, ${QWEN4_MAX_CTX} ctx (download + first load)"
-    if ! "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
+    if ! strata_prefix "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
         --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui; then
         # Strata exit 0 = serving: a failed engine download leaves the model on disk but no
         # engine, and a re-run keeps that cached bundle (idempotency). Under set -e this used
@@ -214,8 +232,14 @@ phase_strata() {
     fi
 
     log "Boot service"
+    # The allowlist must ride on every start, including the boot service's: put it in the service's
+    # own environment so it survives bootstrap re-runs and reboots.
+    local boot_cmd="$strata launch --preset instabox --yes --no-tui"
     if ! has_systemd; then
-        svc strata-instabox "$(id -un)" no no "$strata launch --preset instabox --yes --no-tui"
+        # services.sh runs CMD under `env -i` for a non-root user, so the allowlist has to be part
+        # of the command line itself, not the caller's environment.
+        [ -n "${STRATA_HOST:-}" ] && boot_cmd="STRATA_ALLOWED_HOSTS=$(printf '%q' "$STRATA_HOST") $boot_cmd"
+        svc strata-instabox "$(id -un)" no no "$boot_cmd"
     else
     sudo tee /etc/systemd/system/strata-instabox.service >/dev/null <<EOF
 [Unit]
@@ -228,6 +252,7 @@ Type=oneshot
 RemainAfterExit=yes
 User=$(id -un)
 Environment=HOME=$HOME PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+${STRATA_HOST:+Environment=STRATA_ALLOWED_HOSTS=$STRATA_HOST}
 ExecStart=$strata launch --preset instabox --yes --no-tui
 ExecStop=$strata launch --stop
 TimeoutStartSec=1800

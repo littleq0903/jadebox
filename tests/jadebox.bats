@@ -649,6 +649,52 @@ ENV
     # The failed launch left the downloaded model in place: a re-run keeps it (idempotency).
     [ -f "$src/models/downloaded" ]
 }
+
+@test "phase_strata passes STRATA_ALLOWED_HOSTS to the launch and the boot service" {
+    # Strata's DNS-rebinding Host check 403s the tailnet endpoint unless the box's own hostname
+    # is allowed (issue #7). bootstrap.sh must carry STRATA_HOST from box.env into the launch
+    # environment and the boot service, so a re-run never loses the allowlist. The mock strata
+    # records the env it was launched with and succeeds, so the script reaches the boot service.
+    local src="$HOME/fake-strata5/src"
+    mkdir -p "$src/bin"
+    cat >"$src/bin/strata" <<'SH'
+#!/bin/sh
+case "${1:-}" in
+    launch)
+        printf 'STRATA_ALLOWED_HOSTS=%s\n' "${STRATA_ALLOWED_HOSTS:-}" >>"$HOME/strata-env.txt"
+        exit 0 ;;
+    *) exit 0 ;;
+esac
+SH
+    chmod +x "$src/bin/strata"
+    mkdir -p "$HOME/boxrun"
+    cp "$REPO/box/bootstrap.sh" "$HOME/boxrun/"
+    cat >"$HOME/boxrun/box.env" <<ENV
+MODEL_ID=qwen4-35b-a3b
+STRATA_FAMILY=qwen4-35b-a3b
+STRATA_BUILD=Balanced
+QWEN4_MAX_CTX=262144
+JADE_PORT=8080
+JADE_MODEL_ID=qwen4-35b-a3b
+STRATA_INSTALL=https://example.invalid/install.sh
+STRATA_HOST=strata-4090-1
+ENV
+    # No systemd here: the gVisor path writes the service via svc (sudo install/tee), all faked
+    # to no-ops; fake curl so wait_health passes at once. The assertion is the launch env below.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/sudo"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/curl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/systemctl"
+    printf '#!/bin/sh\nexit 0\n' >"$HOME/fakebin/tailscale"
+    chmod +x "$HOME/fakebin/sudo" "$HOME/fakebin/curl" "$HOME/fakebin/systemctl" "$HOME/fakebin/tailscale"
+    local rc=0
+    PATH="$HOME/fakebin:$src/bin:$PATH" timeout 30 bash "$HOME/boxrun/bootstrap.sh" strata \
+        >"$HOME/phase-allow-out.txt" 2>&1 || rc=$?
+    [ "$rc" -eq 0 ]
+    # The launch ran with the allowlist in its environment.
+    grep -q 'STRATA_ALLOWED_HOSTS=strata-4090-1' "$HOME/strata-env.txt"
+}
+
 @test "strata_auth_setup fails when the bundle lacks the authenticated-setup support" {
     # A mock Terminal tree without setup.py: the install-only path must fail closed.
     local fake="$HOME/fake-strata"

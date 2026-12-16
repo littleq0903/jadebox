@@ -60,6 +60,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Strata boxes now allow their own tailnet hostname through Strata's DNS-rebinding
+  Host check: `jadebox create` writes the joined hostname (`STRATA_HOST`) into
+  `box.env`, and `bootstrap.sh strata` passes it to the engine as
+  `STRATA_ALLOWED_HOSTS` on the first launch and bakes it into the boot service
+  (systemd `Environment=` / the gVisor service command), so the endpoint no longer
+  answers 403 on `/health` and `/v1/models` and a bootstrap re-run never loses
+  the allowlist. (issue #7)
 - JadeBar: the Hugging Face token row now updates immediately after Add and
   Forget. Previously the status cache made both post-write refreshes no-ops, so
   after Add the Machines tab still created anonymously (no consent offered) and
