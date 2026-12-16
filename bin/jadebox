@@ -898,6 +898,36 @@ cmd_status() {
     fi
 }
 
+# Bill pivot for this box, computed from the very same `cmd_status` output: one source of
+# truth, no second billing implementation. `--json` prints that object; the human view
+# formats the cost rows from it. A stopped box has no running cost (status reports nulls);
+# a running box without a known run start shows unknown instead of crashing.
+cmd_cost() {
+    local json=0; [ "${1:-}" = "--json" ] && json=1
+    local out
+    out=$(cmd_status --json)
+    if [ $json = 1 ]; then
+        printf '%s\n' "$out"
+        return
+    fi
+    # A box this Mac has never heard of (no state file, not in instabox) reads as absent:
+    # same error style as the rest of the CLI, never a half-empty report.
+    [ "$(jq -r .phase <<<"$out")" = absent ] && die "$BOX_NAME does not exist"
+    jq -r --arg gpu "$GPU" --arg gpuTitle "$GPU_TITLE" --arg box "$BOX_NAME" --arg model "$MODEL_ID" '
+        def usd($v): "$" + ($v | tostring);
+        def dur($s): "\($s / 3600 | floor)h \(($s / 60 | floor) % 60)m \($s % 60)s";
+        "box     \($box)  \($gpuTitle) (\($gpu))  runtime \(if .runtime == "" then "?" else .runtime end)  model \($model)  \(.phase) (\(.state))",
+        "rate    \(if .hourlyUSD then usd(.hourlyUSD) else "?" end)/h",
+        (if .phase == "stopped" then
+            "cost    stopped: no running cost (disk only; the GPU is not billed while stopped)"
+         elif .uptimeSeconds then
+            "uptime  \(dur(.uptimeSeconds))  session ~\(usd(.sessionCostUSD))  ~\((.hourlyUSD * 24) | .*100 | round / 100)/day  ~\((.hourlyUSD * 30) | .*100 | round / 100)/month",
+            (if .completionTokens then "tokens  \(.completionTokens) completed  \(if .lastDecodeTps then (.lastDecodeTps | tostring) + " tok/s last decode" else empty end)" else empty end)
+         else
+            "cost    unknown: running, but the run start time is not known yet"
+         end)' <<<"$out"
+}
+
 cmd_logs() {
     local job; job=$(state_get setupJob)
     if [ "${1:-}" = "--tail" ]; then # last N lines, no follow (JadeBar's logs drawer)
@@ -1073,6 +1103,7 @@ usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else t
   start | stop       boot or shut down the box (disks and weights kept)
   delete --yes       remove box and tailnet node
   status [--json]    state, endpoint, speed, cost
+  cost [--json]      bill pivot: rate, this run's uptime and cost, day/month projection
   logs [--tail N]    follow setup, else the server's journal (--tail: last N lines, no follow)
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
@@ -1121,6 +1152,7 @@ case "${1:-}" in
     stop) cmd_stop ;;
     delete) shift; cmd_delete "$@" ;;
     status) shift; cmd_status "$@" ;;
+    cost) shift; cmd_cost "$@" ;;
     logs) shift; cmd_logs "$@" ;;
     ssh) shift; cmd_ssh "$@" ;;
     endpoint) endpoint; echo ;;

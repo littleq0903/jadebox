@@ -307,6 +307,81 @@ teardown() {
     [ "$(jq -r .model <<<"$output")" = "qwen4-35b-a3b-balanced" ]
 }
 
+# --- cost ---------------------------------------------------------------------
+
+@test "cost --json is valid JSON carrying the status billing fields" {
+    run "$REPO/bin/jadebox" --box live-1 cost --json
+    [ "$status" -eq 0 ]
+    jq -e . >/dev/null 2>&1 <<<"$output" # the whole output must be one JSON object
+    [ "$(jq -r .box <<<"$output")" = "live-1" ]
+    # hourlyUSD comes from the rtx4090 profile (GPU_PROFILES field 3); the box is a stub
+    # with no runStartedAt, so the uptime-dependent fields are null, not errors.
+    [ "$(jq -r .hourlyUSD <<<"$output")" = "0.69" ]
+    [ "$(jq -r .sessionCostUSD <<<"$output")" = "null" ]
+    [ "$(jq -r .uptimeSeconds <<<"$output")" = "null" ]
+}
+
+@test "cost of a stopped box reports no running cost and exits 0" {
+    run "$REPO/bin/jadebox" --box live-1 stop
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" --box live-1 cost
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no running cost"* ]]
+    [[ "$output" == *"disk only"* ]]
+    [[ "$output" != *"unknown"* ]]
+}
+
+@test "cost of a running box reports rate, uptime, session cost and projections" {
+    # A fake curl answers /health and /metrics so the box reads as ready with real metrics;
+    # the stub's get JSON carries a runStartedAt an hour ago, so uptime and cost are known
+    # numbers. The endpoint is cached in the box state, as a finished setup leaves it.
+    mkdir -p "$HOME/fakebin" "$HOME/.config/instabox-llm"
+    printf '#!/bin/sh\ncase "$*" in\n*/health*) exit 0 ;;\n*/metrics*) printf "strata_engine_up 1\\nstrata_max_context_tokens 262144\\nstrata_completion_tokens_total 123456\\nstrata_last_decode_tokens_per_second 42.5\\n" ;;\n*) exit 7 ;;\nesac\n' >"$HOME/fakebin/curl"
+    chmod +x "$HOME/fakebin/curl"
+    export PATH="$HOME/fakebin:$PATH"
+    printf '{"gpu":"rtx4090","runtime":"strata","endpoint":"https://live-1.example.invalid/v1"}\n' >"$HOME/.config/instabox-llm/live-1.json"
+    local started
+    started=$(date -u -v-1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+    cat >"$HOME/bin/instabox" <<STUB
+#!/usr/bin/env bash
+. "$REPO/tests/stubs.sh"
+case "\${1:-}" in
+    get) printf '{"name":"live-1","state":"running","runStartedAt":"%s","spec":{"gpuType":"rtx4090"},"metadata":{"app":"instabox-llm"}}\n' "$started" ;;
+    *) stub_instabox "\$@" ;;
+esac
+STUB
+    run "$REPO/bin/jadebox" --box live-1 cost
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"live-1"* ]]
+    [[ "$output" == *"RTX 4090"* ]]
+    [[ "$output" == *"\$0.69/h"* ]]
+    [[ "$output" == *"1h "* ]]
+    [[ "$output" == *"session ~\$0.69"* ]]
+    [[ "$output" == *"\$16.56/day"* ]]
+    [[ "$output" == *"\$20.7/month"* ]]
+    [[ "$output" == *"123456 completed"* ]]
+    [[ "$output" == *"42.5 tok/s last decode"* ]]
+}
+
+@test "cost of a running box without a known run start reports unknown cost" {
+    # live-1's stub get JSON has no runStartedAt: the box runs, but the cost cannot be
+    # computed yet. The report must say so, never crash or print a false number.
+    mkdir -p "$HOME/fakebin"
+    printf '#!/bin/sh\nexit 7\n' >"$HOME/fakebin/curl"
+    chmod +x "$HOME/fakebin/curl"
+    export PATH="$HOME/fakebin:$PATH"
+    run "$REPO/bin/jadebox" --box live-1 cost
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"unknown"* ]]
+    [[ "$output" != *"session"* ]]
+}
+
+@test "cost of a box that does not exist fails like the rest of the CLI" {
+    run "$REPO/bin/jadebox" --box nosuchbox cost
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"nosuchbox does not exist"* ]]
+}
+
 # --- create -------------------------------------------------------------------
 
 @test "create records --model in the box state and in default-models.json" {
