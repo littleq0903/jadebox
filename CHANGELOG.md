@@ -60,6 +60,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `jadebox omp` (plain, without `--default`) no longer erases the restore point an
+  earlier `omp --default` recorded: re-registering the same box kept `previousDefault`,
+  so `omp off` still puts the user's global default back instead of dropping the
+  `modelRoles.default` key and silently destroying it. (`d93b510`, 2026-12-16)
 - Strata boxes now allow their own tailnet hostname through Strata's DNS-rebinding
   Host check: `jadebox create` writes the joined hostname (`STRATA_HOST`) into
   `box.env`, and `bootstrap.sh strata` passes it to the engine as
