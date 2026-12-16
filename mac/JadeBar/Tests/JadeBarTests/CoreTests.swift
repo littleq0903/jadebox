@@ -470,4 +470,31 @@ struct ProviderToggleStateTests {
         _ = s.request(.omp, on: false, status: st("a", "on"))
         #expect((s.requestSeq[.omp] ?? 0) > first)
     }
+
+    @Test("setAsDefault runs omp --default when an endpoint exists")
+    func setAsDefaultWithEndpoint() {
+        var s = ProviderToggleState()
+        let args = s.setAsDefault(.omp, status: st("a", "on"))
+        #expect(args == ["omp", "--default"])
+    }
+
+    @Test("setAsDefault does nothing without an endpoint")
+    func setAsDefaultNoEndpoint() {
+        var s = ProviderToggleState()
+        #expect(s.setAsDefault(.omp, status: st("a", "on", nil)) == nil)
+    }
+
+    @Test("setAsDefault is omp-only")
+    func setAsDefaultOnlyOmp() {
+        var s = ProviderToggleState()
+        #expect(s.setAsDefault(.openbot, status: st("a", "on")) == nil)
+    }
+
+    @Test("setAsDefault bumps the sequence like a toggle")
+    func setAsDefaultSequence() {
+        var s = ProviderToggleState()
+        let first = s.requestSeq[.omp] ?? 0
+        _ = s.setAsDefault(.omp, status: st("a", "on"))
+        #expect((s.requestSeq[.omp] ?? 0) > first)
+    }
 }

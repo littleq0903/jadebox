@@ -629,8 +629,10 @@ struct PanelView: View {
             if errored { return "Review \(client.title) settings" }
             switch client {
             case .omp:
-                if notDefault { return "Remove from omp · Default unchanged" }
-                return "Set as omp default"
+                // Plain registration never touches omp's global default; the star
+                // button next to the switch is the only way to set it (--default).
+                if notDefault { return "Registered · default unchanged · star to make it the default" }
+                return on ? "Registered in omp · default unchanged" : "Add to omp as a selectable model"
             case .openbot:
                 return "Add to OpenBot · Quit OpenBot before switching"
             }
@@ -649,6 +651,16 @@ struct PanelView: View {
                 MiniSwitch(isOn: on) { model.setProvider(client, on: !on) }
                     .disabled(busy)
                     .accessibilityLabel("\(client.title): \(on ? "on" : "off")")
+                // omp only: make the registered model the global default. Shown while
+                // registered but not yet the default; hidden when already default or off.
+                if client == .omp, registered, notDefault {
+                    GlyphButton(icon: "star", tint: Theme.busy) {
+                        model.setProviderAsDefault(client)
+                    }
+                    .disabled(busy)
+                    .help("Make instabox/\(model.status?.model ?? "") the omp default")
+                    .accessibilityLabel("Make this box the omp default")
+                }
             }
         }
         .help(waiting ? "Waiting for endpoint" : help)

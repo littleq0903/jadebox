@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- JadeBar: the omp switch's help copy matches the new registration semantics
+  ("Add to omp as a selectable model" / "Registered · default unchanged"), and a
+  star button next to the switch runs `jadebox omp --default` to make the
+  registered model the global default — shown only while the box is registered
+  but not yet the default. (issue #9)
 - `jadebox omp` now registers the box's model as **selectable** in omp instead
   of overriding the global default: plain `omp`/`omp on` only write the
   `providers.instabox` block and leave `modelRoles.default` alone (`ompDefault`

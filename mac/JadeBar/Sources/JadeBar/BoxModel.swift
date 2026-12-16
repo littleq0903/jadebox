@@ -227,6 +227,17 @@ final class BoxModel: ObservableObject {
         runProvider(client, args: args, box: ps.box)
     }
 
+    /// Make the selected box's registered omp model the global omp default
+    /// (`jadebox omp --default`). Only offered while omp is registered for this box;
+    /// a failure is shown and never retried automatically — the user clicks again.
+    func setProviderAsDefault(_ client: ProviderClient) {
+        guard let ps = providerStatus(client) else { return }
+        guard !providerState.isBusy(client) else { return }
+        guard let args = providerState.setAsDefault(client, status: ps) else { return }
+        providerState.start(client, box: ps.box)
+        runProvider(client, args: args, box: ps.box)
+    }
+
     /// Run one provider command with the box pinned up front (never resolve `selected`
     /// inside the Task). Refresh first, then clear the busy marker; a failure shows the
     /// CLI's last stderr line or a fixed message only while the selection is unchanged.
