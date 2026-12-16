@@ -1027,19 +1027,40 @@ STUB
 
 # --- omp -----------------------------------------------------------------------
 
-@test "omp on registers the provider and sets the default; off restores it" {
+@test "omp on registers the provider without touching the default; off removes it" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
     run "$REPO/bin/jadebox" --box a omp
     [ "$status" -eq 0 ]
     [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
     grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
-    grep -q 'default: "instabox/org/model"' "$HOME/.omp/agent/config.yml"
+    # plain on never writes modelRoles.default: the user's value stays
+    grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
+    ! grep -q 'instabox/org/model' "$HOME/.omp/agent/config.yml"
     # comments and other keys survive
     grep -q '# my omp config' "$HOME/.omp/agent/config.yml"
     grep -q 'gemini-3.8-flash:high' "$HOME/.omp/agent/config.yml"
     grep -q 'graphite' "$HOME/.omp/agent/config.yml"
     grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = false ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    # off never touched the default, so it is still the user's
+    grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
+}
+
+@test "omp on --default sets the default; off restores it" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    run "$REPO/bin/jadebox" --box a omp --default
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
+    grep -q 'default: "instabox/org/model"' "$HOME/.omp/agent/config.yml"
     run "$REPO/bin/jadebox" --box a status --json
     [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
     [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
@@ -1056,7 +1077,11 @@ STUB
     "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
     run "$REPO/bin/jadebox" --box a omp
     [ "$status" -eq 0 ]
+    # repeat registration replaces the block, never duplicates it
     [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml")" = 1 ]
+    # the default was never ours to begin with
+    grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
     "$REPO/bin/jadebox" --box a omp off >/dev/null 2>&1
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -eq 0 ]
@@ -1065,7 +1090,7 @@ STUB
 @test "omp off keeps a default the user changed to something else" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
-    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
     sed -i '' 's|default: "instabox/org/model"|default: anthropic/claude|' "$HOME/.omp/agent/config.yml"
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -eq 0 ]
@@ -1086,7 +1111,7 @@ providers:
   strata:
     baseUrl: http://x/v1
 YML
-    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -ne 0 ]
     [[ "$output" == *"Change omp roles using instabox first."* ]]
@@ -1097,7 +1122,7 @@ YML
 @test "omp on refuses when the provider block changed outside JadeBox" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
-    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
     sed -i '' 's|baseUrl: https://a.example.invalid/v1|baseUrl: https://tampered.example/v1|' "$HOME/.omp/agent/models.yml"
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -ne 0 ]
@@ -1132,7 +1157,7 @@ providers:
         input: [text]
 YML
     printf 'google-legacy/default\n' >"$HOME/.config/instabox-llm/omp-previous-default"
-    run "$REPO/bin/jadebox" --box a omp
+    run "$REPO/bin/jadebox" --box a omp --default
     [ "$status" -eq 0 ]
     grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
     [ ! -f "$HOME/.config/instabox-llm/omp-previous-default" ]
@@ -1162,6 +1187,24 @@ YML
     [[ "$output" == *"expected"* || "$output" == *"unexpected"* ]]
 }
 
+@test "omp --default applies only to on" {
+    run "$REPO/bin/jadebox" --box a omp off --default
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--default only applies to on"* ]]
+}
+
+@test "omp on without --default reports ompDefault false; --default reports true" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = false ]
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
+}
+
 @test "openbot rejects extra arguments" {
     run "$REPO/bin/jadebox" --box a openbot on extra
     [ "$status" -ne 0 ]
@@ -1177,7 +1220,7 @@ YML
     [ "$status" -eq 0 ]
     [ "$(jq -r '.providers.omp.state' <<<"$output")" = "off" ]
     [ "$(jq -r '.providers.openbot.state' <<<"$output")" = "off" ]
-    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
     "$REPO/bin/jadebox" --box a openbot >/dev/null 2>&1
     run "$REPO/bin/jadebox" --box a status --json
     [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]

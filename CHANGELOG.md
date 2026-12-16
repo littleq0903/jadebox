@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `jadebox omp` now registers the box's model as **selectable** in omp instead
+  of overriding the global default: plain `omp`/`omp on` only write the
+  `providers.instabox` block and leave `modelRoles.default` alone (`ompDefault`
+  reports `false`); `jadebox omp --default` keeps the old behavior (register and
+  make it the global default, `off` restores the previous one). `omp off` is
+  unchanged: it removes only JadeBox's registration block. (`8efda35`, 2026-12-16)
 - Tailnet hostname resolution: a box whose name collides on the tailnet joins
   under a `-1`/`-2` suffix Tailscale assigns; JadeBox now probes the box once
   for the hostname it really joined under, stores it per box (`tsHostname`),
