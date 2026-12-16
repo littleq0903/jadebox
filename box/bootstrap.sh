@@ -203,8 +203,15 @@ phase_strata() {
     fi
 
     log "Strata: ${MODEL_ID:-$STRATA_FAMILY-$STRATA_BUILD}, ${QWEN4_MAX_CTX} ctx (download + first load)"
-    "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
-        --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui
+    if ! "$strata" launch --family "$STRATA_FAMILY" --model "$STRATA_BUILD" --context "$QWEN4_MAX_CTX" \
+        --access local --port "$JADE_PORT" --no-api-key --save-preset instabox --yes --no-tui; then
+        # Strata exit 0 = serving: a failed engine download leaves the model on disk but no
+        # engine, and a re-run keeps that cached bundle (idempotency). Under set -e this used
+        # to end the script silently; a failed launch means the boot service below would never
+        # reach /health, so stop here instead of burning wait_health's 30-minute poll.
+        echo "Strata launch failed (usually a missing or failed engine download). The model may be downloaded; check the log above and retry with jadebox resume." >&2
+        exit 1
+    fi
 
     log "Boot service"
     if ! has_systemd; then
