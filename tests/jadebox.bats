@@ -1133,6 +1133,23 @@ STUB
     [ "$status" -eq 0 ]
 }
 
+@test "omp plain on after --default keeps the restore point; off still restores it" {
+    # Regression: a plain re-registration used to overwrite the state (previousDefault
+    # -> null), so `off` found nothing to restore and dropped the default key entirely,
+    # silently destroying the user's global omp default. The restore point must survive
+    # a plain on of the same box while its model is still the default.
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1          # plain re-register, no --default
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$("$REPO/bin/jadebox" --box a status --json)")" = true ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    # The restored value carries quotes (yaml_str is JSON quoting); the seed had none.
+    grep -q 'default: "google-antigravity/gemini-3.8-flash:medium"' "$HOME/.omp/agent/config.yml"
+    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+}
+
 @test "omp off keeps a default the user changed to something else" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp

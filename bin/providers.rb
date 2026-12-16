@@ -625,6 +625,17 @@ def omp_on(endpoint)
   # Default mode only registers the provider block and leaves the global default
   # alone; --default (SET_DEFAULT) also points modelRoles.default at this box's
   # model, recording the restore point off needs.
+  #
+  # A plain registration must not erase the restore point an earlier --default
+  # recorded: re-registering the same box while its model is still the default
+  # keeps that point, or `off` would find nothing to restore and (with no
+  # createdRoles) drop the default key entirely — silently destroying the
+  # user's global default (the #5 additive-registration regression).
+  prev_state = read_state("omp")
+  keep_prev =
+    prev_state && prev_state["box"] == BOX_NAME &&
+    prev_state["previousDefault"].is_a?(String) && !prev_state["previousDefault"].to_s.empty? &&
+    prev_state["previousDefault"] != "instabox/#{MODEL_ID}"
   cfg_lines = cfg_src.lines
   if SET_DEFAULT
     role_pair = find_pair(cfg_root, "modelRoles")
@@ -716,6 +727,13 @@ def omp_on(endpoint)
     fail!("omp config could not be updated")
   end
 
+  # A plain re-registration of the box whose model is still the default keeps the
+  # earlier --default's restore point (and whether we created the roles mapping),
+  # so `off` can still put the user's default back.
+  if !SET_DEFAULT && keep_prev
+    prev_default = prev_state["previousDefault"]
+    created_roles = prev_state["createdRoles"] ? true : false
+  end
   write_state("omp", {
     "box" => BOX_NAME, "endpoint" => endpoint, "model" => MODEL_ID,
     "sha256" => sha256_str(block),
