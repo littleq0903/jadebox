@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `jadebox cost [--json]`: a bill pivot for the default (or `--box`) box,
+  computed from the same `jadebox status` data — GPU rate from the profile,
+  this run's uptime and session cost, day/month projections at the current
+  rate, and completion tokens / last decode tok/s when the box reports them.
+  A stopped box reports no running cost (disk only); a running box with an
+  unknown start time reports unknown instead of a wrong number.
 - JadeBar: the omp switch's help copy matches the new registration semantics
   ("Add to omp as a selectable model" / "Registered · default unchanged"), and a
   star button next to the switch runs `jadebox omp --default` to make the

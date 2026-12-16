@@ -178,6 +178,7 @@ bin/jadebox cancel            # stop waiting in line for a GPU (a queued create 
 bin/jadebox resume            # finish a create that was interrupted
 bin/jadebox start | stop      # boot / shut down; disks and weights stay
 bin/jadebox status [--json]   # state, endpoint, last tok/s, uptime, session cost
+bin/jadebox cost [--json]     # bill pivot: rate, this run's uptime and cost, day/month projection
 bin/jadebox logs              # follow setup, else the server's journal
 bin/jadebox ssh               # SSH over the tailnet with your key
 bin/jadebox endpoint          # print the base URL
