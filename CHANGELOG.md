@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Guided recovery after a failed setup (issue #14): the failing step is recorded per box
+  (`failedStep`/`failedAt`), `jadebox status` reports it with a recommended action —
+  `resume` for credential/tailnet/queue failures, `delete` for half-configured boxes —
+  in both the JSON (`failedStep`, `recovery: {action, reason}`) and the text output;
+  `jadebox resume` preflights the recorded failure (an hf-token failure with no saved
+  token dies before starting the box; a delete-recommended failure warns on stderr but
+  still proceeds); JadeBar shows the recommendation on the failed box row and in the
+  attention notification instead of the raw setup line.
 - JadeBar: the omp switch's help copy matches the new registration semantics
   ("Add to omp as a selectable model" / "Registered · default unchanged"), and a
   star button next to the switch runs `jadebox omp --default` to make the

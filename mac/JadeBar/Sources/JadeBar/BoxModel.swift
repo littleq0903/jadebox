@@ -32,6 +32,18 @@ struct BoxStatus: Decodable, Equatable {
     var gpuTitle: String?
     var setupStalled: Bool?   // create/resume died before setup finished
     var runtime: String?      // "jade" or "strata"
+    /// The recorded failing step of a failed setup ("hf-token", "base-setup", …); nil when
+    /// the box is not in an error state or the CLI is older.
+    var failedStep: String?
+    /// The recommended action for a failed setup: {"action": "resume"|"delete", "reason": "…"}
+    /// from `jadebox status --json`. Nil when not failed or the CLI is older.
+    var recovery: BoxRecovery?
+}
+
+/// The recovery recommendation for a failed setup, from `jadebox status --json` `.recovery`.
+struct BoxRecovery: Decodable, Equatable {
+    var action: String?   // "resume" or "delete"
+    var reason: String?
 }
 
 struct BoxList: Decodable {
@@ -641,7 +653,7 @@ final class BoxModel: ObservableObject {
         }
         if now == .error, previousPhase != .error {
             play("Basso")
-            notify("\(s.box) needs attention", s.setupLine ?? "Setup failed")
+            notify("\(s.box) needs attention", s.recovery.map { "\($0.action ?? "retry"): \($0.reason ?? "Setup failed")" } ?? s.setupLine ?? "Setup failed")
         }
         if now == .queued, previousPhase != .queued, previousPhase != .unknown {
             // joined the GPU line: one chime (unless sounds are off), so the user notices the wait.
