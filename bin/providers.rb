@@ -132,6 +132,58 @@ rescue JSON::ParserError, SystemCallError
   nil
 end
 
+# --- per-box omp records (issue #8) ---
+# omp.json holds one record per box: {"boxes": {"<box>": {…record…}}}. A legacy file is a
+# single record with a top-level "box" field; it is migrated on first access. The legacy
+# plain `instabox` block in models.yml is adopted (renamed to instabox-<box>) when it is
+# exactly this box's; a block for a different box is never touched.
+
+def provider_id_for(box)
+  "instabox-#{box.to_s.downcase.gsub(/[^a-z0-9-]/, "-").gsub(/-+/, "-").gsub(/\A-+|-+\z/, "")}"
+end
+
+def default_provider_id
+  "instabox"
+end
+
+# The record for one box, migrating a legacy single record on first access.
+def omp_box_record(box)
+  raw = read_state("omp")
+  return nil if raw.nil?
+  if raw.key?("boxes")
+    rec = raw["boxes"][box]
+    return rec.is_a?(Hash) ? rec : nil
+  end
+  # Legacy single record: top-level "box" field. Migrate, or refuse if it names no box.
+  legacy_box = raw["box"]
+  fail!("omp provider state is missing the box name") if legacy_box.nil? || legacy_box.to_s.empty?
+  raw["boxes"] = { legacy_box => raw.reject { |k, _| k == "boxes" } }
+  raw.delete("box")
+  write_state("omp", raw)
+  raw["boxes"][box].is_a?(Hash) ? raw["boxes"][box] : nil
+end
+
+def omp_write_box_record(box, record)
+  raw = read_state("omp")
+  boxes = raw.is_a?(Hash) && raw.key?("boxes") ? raw["boxes"] : {}
+  boxes = {} unless boxes.is_a?(Hash)
+  boxes[box] = record
+  write_state("omp", { "boxes" => boxes })
+end
+
+def omp_delete_box_record(box)
+  raw = read_state("omp")
+  return if raw.nil? || !raw.key?("boxes")
+  boxes = raw["boxes"]
+  return unless boxes.is_a?(Hash)
+  boxes.delete(box)
+  if boxes.empty?
+    delete_state("omp")
+  else
+    write_state("omp", { "boxes" => boxes })
+  end
+end
+
 def write_state(app, hash)
   FileUtils.mkdir_p(PROVIDERS_DIR, mode: 0o700)
   p = state_path(app)
@@ -428,13 +480,13 @@ def omp_config_path
   OMP_CONFIG
 end
 
-# Read the instabox provider block text from models.yml (for the sha256) or nil.
-def omp_block_text(lines, root)
+# Read a provider block text from models.yml (for the sha256) or nil.
+def omp_block_text(lines, root, key)
   prov = find_pair(root, "providers")
   return nil if prov.nil?
   pv = prov[1]
   return nil unless pv.mapping?
-  pair = find_pair(pv, "instabox")
+  pair = find_pair(pv, key)
   return nil if pair.nil?
   k = pair[0]
   sl, el = block_range(lines, k)
@@ -445,13 +497,13 @@ def omp_status(endpoint)
   return { "state" => "absent" } unless File.file?(OMP_CONFIG)
   src, root = parse_yaml_file(OMP_CONFIG)
   check_mapping_safe(root, "omp config")
-  prov_pair = find_pair(root, "providers")
   models_src = File.file?(OMP_MODELS) ? File.read(OMP_MODELS) : ""
   models_root = models_src.strip.empty? ? nil : Psych.parse(models_src).children.first
+  pid = provider_id_for(BOX_NAME)
   instabox_pair = nil
   if models_root && models_root.mapping?
     pp = find_pair(models_root, "providers")
-    instabox_pair = pp ? find_pair(pp[1], "instabox") : nil
+    instabox_pair = pp ? find_pair(pp[1], pid) : nil
   end
   role_pair = find_pair(root, "modelRoles")
   default_value = nil
@@ -459,14 +511,13 @@ def omp_status(endpoint)
     dp = find_pair(role_pair[1], "default")
     default_value = dp ? dp[1].value : nil
   end
-  st = read_state("omp")
-  ours = st && st["box"] == BOX_NAME
-  # config has modelRoles.default pointing at instabox/<model>
-  default_is_ours = default_value.is_a?(String) && default_value.start_with?("instabox/")
+  st = omp_box_record(BOX_NAME)
+  ours = !st.nil?
+  # Our default is "<pid>/<model>"; a legacy "instabox/<model>" is no longer ours to claim.
+  default_is_ours = default_value.is_a?(String) && default_value == "#{pid}/#{MODEL_ID}"
   if instabox_pair.nil?
-    # No provider block: off, unless default still points at instabox/ (orphan) -> error? 
-    # Plan: 未註冊或屬其他 box 為 off. If default references instabox/ but no provider,
-    # that is the user's own choice or leftover: report off (we cannot unregister a provider).
+    # No block for this box: off. A default still pointing at some instabox/ form is the
+    # user's own choice or a leftover — we cannot unregister a provider we do not own.
     return { "state" => "off", "ompDefault" => default_is_ours }
   end
   k = instabox_pair[0]
@@ -475,12 +526,12 @@ def omp_status(endpoint)
   block = lines[sl...el].join
   sha = sha256_str(block)
   if ours && st["sha256"] == sha
-    { "state" => "on", "ompDefault" => default_value == "instabox/#{MODEL_ID}" }
+    { "state" => "on", "ompDefault" => default_value == "#{pid}/#{MODEL_ID}" }
   elsif ours
     # We own it but content changed outside: error.
     { "state" => "error", "ompDefault" => default_is_ours }
   else
-    # Registered but not by us (or by another box): off — we must not remove it.
+    # Registered but not by us: off — we must not remove it.
     { "state" => "off", "ompDefault" => default_is_ours }
   end
 rescue Fail, Psych::SyntaxError
@@ -489,15 +540,18 @@ end
 
 def legacy_prev_default
   # Old cmd_omp recorded the previous default in $STATE_DIR/omp-previous-default,
-  # or in the box state as ompPreviousDefault. Consume both on successful migration.
+  # or in the (legacy single-record) box state as previousDefault. Consume both on
+  # successful migration. The per-box map records are not legacy state.
   legacy = File.join(STATE_DIR, "omp-previous-default")
   val = nil
   if File.file?(legacy)
     val = File.read(legacy).strip
     val = nil if val.empty?
   end
-  st = read_state("omp")
-  val ||= st["previousDefault"] if st
+  raw = read_state("omp")
+  if raw.is_a?(Hash) && !raw.key?("boxes")
+    val ||= raw["previousDefault"]
+  end
   [val, legacy]
 end
 
@@ -545,8 +599,9 @@ def omp_on(endpoint)
 
   rt = RUNTIME
   where = "#{BOX_NAME}, instabox #{GPU_TITLE}"
+  pid = provider_id_for(BOX_NAME)
   block = +""
-  block << "  instabox:\n"
+  block << "  #{pid}:\n"
   block << "    baseUrl: #{endpoint}\n"
   block << "    api: openai-completions\n"
   block << "    apiKey: local\n"
@@ -578,45 +633,64 @@ def omp_on(endpoint)
       new_src = models_src + block
     else
       pk, pv = prov_pair
-      instabox_pair = find_pair(pv, "instabox")
+      instabox_pair = find_pair(pv, pid)
       if instabox_pair
-        # Replace the existing instabox block, but only if it is ours or unowned.
-        st = read_state("omp")
+        # Replace our own block, but only if the content still matches what we wrote.
+        st = omp_box_record(BOX_NAME)
         k = instabox_pair[0]
         sl, el = block_range(lines, k)
         existing = lines[sl...el].join
-        if st && st["box"] == BOX_NAME && st["sha256"] == sha256_str(existing)
+        if st && st["sha256"] == sha256_str(existing)
           # ours: replace freely
-        elsif st.nil? || st["box"] != BOX_NAME
-          # Unowned or another box's: only take over if it looks exactly like a legacy
-          # cmd_omp product for a known box; otherwise refuse.
-          unless legacy_instabox_block?(existing)
-            fail!("Provider changed outside JadeBox. Review it in omp.")
-          end
-          adopted_legacy = true
+        elsif st
+          # We own it but content changed outside: refuse.
+          fail!("Provider changed outside JadeBox. Review it in omp.")
         else
+          # No record for this box: a stray instabox-<box> block is someone else's; refuse.
           fail!("Provider changed outside JadeBox. Review it in omp.")
         end
         lines[sl...el] = [block]
         new_src = lines.join
       else
-        # Insert instabox right after the providers key line. The block already
-        # carries the canonical 2-space indent; re-indent only when the existing
-        # children of providers sit at a different column.
-        insert_at = pk.start_line + 1
-        indent = 2
-        if pv.children.length >= 2
-          first_key = pv.children[0]
-          indent = first_key.start_column if first_key.is_a?(Psych::Nodes::Scalar)
-        end
-        indented =
-          if indent == 2
-            block
-          else
-            block.lines.map { |l| " " * (indent - 2) + l }.join
+        # No block under our key yet: check for a legacy plain `instabox` block. Adopt it
+        # (rename to instabox-<box>) only when it is exactly this box's legacy product;
+        # a different box's legacy block must never be taken over silently.
+        legacy_pair = find_pair(pv, "instabox")
+        if legacy_pair
+          k = legacy_pair[0]
+          sl, el = block_range(lines, k)
+          existing = lines[sl...el].join
+          legacy_state = read_state("omp")
+          legacy_for_us = legacy_instabox_block?(existing) &&
+                          legacy_state && legacy_state["box"] == BOX_NAME &&
+                          existing.include?("baseUrl: #{endpoint}")
+          fail!("Provider changed outside JadeBox. Review it in omp.") unless legacy_for_us
+          adopted_legacy = true
+          # Rename the block key in place, then replace its body with ours.
+          l0 = k.start_line
+          line0 = lines[l0]
+          lines[l0] = line0[0, k.start_column] + "#{pid}:" + line0[k.end_column..]
+          lines[sl...el] = [block]
+          new_src = lines.join
+        else
+          # Insert our block right after the providers key line. The block already
+          # carries the canonical 2-space indent; re-indent only when the existing
+          # children of providers sit at a different column.
+          insert_at = pk.start_line + 1
+          indent = 2
+          if pv.children.length >= 2
+            first_key = pv.children[0]
+            indent = first_key.start_column if first_key.is_a?(Psych::Nodes::Scalar)
           end
-        lines.insert(insert_at, indented)
-        new_src = lines.join
+          indented =
+            if indent == 2
+              block
+            else
+              block.lines.map { |l| " " * (indent - 2) + l }.join
+            end
+          lines.insert(insert_at, indented)
+          new_src = lines.join
+        end
       end
     end
   end
@@ -631,11 +705,11 @@ def omp_on(endpoint)
   # keeps that point, or `off` would find nothing to restore and (with no
   # createdRoles) drop the default key entirely — silently destroying the
   # user's global default (the #5 additive-registration regression).
-  prev_state = read_state("omp")
+  prev_state = omp_box_record(BOX_NAME)
   keep_prev =
-    prev_state && prev_state["box"] == BOX_NAME &&
+    prev_state &&
     prev_state["previousDefault"].is_a?(String) && !prev_state["previousDefault"].to_s.empty? &&
-    prev_state["previousDefault"] != "instabox/#{MODEL_ID}"
+    prev_state["previousDefault"] != "#{pid}/#{MODEL_ID}"
   cfg_lines = cfg_src.lines
   if SET_DEFAULT
     role_pair = find_pair(cfg_root, "modelRoles")
@@ -648,7 +722,7 @@ def omp_on(endpoint)
       rk = role_pair[0]
       l = rk.start_line
       cfg_lines[l] = cfg_lines[l].sub(/\{[^}]*\}\s*$/, "") + "\n"
-      cfg_lines.insert(l + 1, "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
+      cfg_lines.insert(l + 1, "  default: #{yaml_str("#{pid}/#{MODEL_ID}")}\n")
       created_roles = true
       expanded_roles = true
     end
@@ -657,7 +731,7 @@ def omp_on(endpoint)
       prev_default = nil
       created_roles = true
       insert_at = cfg_root.children.length >= 2 ? cfg_root.children[0].start_line : cfg_lines.length
-      cfg_lines.insert(insert_at, "modelRoles:\n", "  default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
+      cfg_lines.insert(insert_at, "modelRoles:\n", "  default: #{yaml_str("#{pid}/#{MODEL_ID}")}\n")
     elsif !expanded_roles
       rk, rv = role_pair
       default_pair = find_pair(rv, "default")
@@ -670,20 +744,21 @@ def omp_on(endpoint)
           first_key = rv.children[0]
           indent = " " * first_key.start_column if first_key.is_a?(Psych::Nodes::Scalar)
         end
-        cfg_lines.insert(insert_at, "#{indent}default: #{yaml_str("instabox/#{MODEL_ID}")}\n")
+        cfg_lines.insert(insert_at, "#{indent}default: #{yaml_str("#{pid}/#{MODEL_ID}")}\n")
       else
         dk, dv = default_pair
         prev_default = dv.value
         # Replacing the default value scalar text in place.
         l = dv.start_line
         line = cfg_lines[l]
-        cfg_lines[l] = line[0, dv.start_column] + yaml_str("instabox/#{MODEL_ID}") + line[dv.end_column..]
+        cfg_lines[l] = line[0, dv.start_column] + yaml_str("#{pid}/#{MODEL_ID}") + line[dv.end_column..]
       end
     end
     # Adopting a legacy cmd_omp setup: the current default is already ours
-    # (instabox/<model>), so the restore point is whatever the old tool recorded —
-    # the legacy file or the box state — not the value we are about to overwrite.
-    if adopted_legacy && prev_default.to_s.start_with?("instabox/")
+    # (instabox-<box>/<model> or the legacy instabox/<model>), so the restore point is
+    # whatever the old tool recorded — the legacy file or the legacy state — not the
+    # value we are about to overwrite.
+    if adopted_legacy && prev_default.to_s.start_with?("#{pid}/", "instabox/")
       legacy_val0, = legacy_prev_default
       prev_default = legacy_val0 if legacy_val0 && !legacy_val0.to_s.empty?
     end
@@ -734,7 +809,7 @@ def omp_on(endpoint)
     prev_default = prev_state["previousDefault"]
     created_roles = prev_state["createdRoles"] ? true : false
   end
-  write_state("omp", {
+  omp_write_box_record(BOX_NAME, {
     "box" => BOX_NAME, "endpoint" => endpoint, "model" => MODEL_ID,
     "sha256" => sha256_str(block),
     "previousDefault" => prev_default,
@@ -772,8 +847,8 @@ def omp_off
   cfg_src, cfg_root = parse_yaml_file(OMP_CONFIG)
   check_mapping_safe(cfg_root, "omp config")
 
-  st = read_state("omp")
-  if st.nil? || st["box"] != BOX_NAME
+  st = omp_box_record(BOX_NAME)
+  if st.nil?
     # Nothing registered for this box: off is a no-op. Never touch another box's record.
     return { "state" => "off" }
   end
@@ -791,7 +866,7 @@ def omp_off
     default_pair = find_pair(role_pair[1], "default")
     if default_pair
       dk, dv = default_pair
-      if dv.value == "instabox/#{st["model"]}"
+      if dv.value == "#{provider_id_for(BOX_NAME)}/#{st["model"]}"
         prev = st["previousDefault"]
         if prev && !prev.to_s.empty?
           l = dv.start_line
@@ -814,13 +889,15 @@ def omp_off
   end
   new_cfg = cfg_lines.join
 
-  # 2. Remove the instabox provider block from models.yml.
+  # 2. Remove ONLY our instabox-<box> block from models.yml (exact key match). A bare
+  # `instabox` block or another box's block is never touched by this box's off.
   new_models = models_src
   if models_root
     prov_pair = find_pair(models_root, "providers")
     if prov_pair
       pv = prov_pair[1]
-      instabox_pair = pv.mapping? ? find_pair(pv, "instabox") : nil
+      pid = provider_id_for(BOX_NAME)
+      instabox_pair = pv.mapping? ? find_pair(pv, pid) : nil
       if instabox_pair
         k = instabox_pair[0]
         sl, el = block_range(lines, k)
@@ -855,7 +932,9 @@ def omp_off
       rp[1].children.each_slice(2) do |k, v|
         next unless k.is_a?(Psych::Nodes::Scalar) && v.is_a?(Psych::Nodes::Scalar)
         next if k.value == "default"
-        fail!("Change omp roles using instabox first.") if v.value.is_a?(String) && v.value.start_with?("instabox/")
+        # A role still referencing any instabox provider (ours or another box's) blocks
+        # removal: the user must move that role first.
+        fail!("Change omp roles using instabox first.") if v.value.is_a?(String) && v.value.match?(%r{\Ainstabox(-[a-z0-9-]+)?/})
       end
     end
   end
@@ -893,7 +972,7 @@ def omp_off
     fail!("omp config could not be updated")
   end
 
-  delete_state("omp")
+  omp_delete_box_record(BOX_NAME)
   { "state" => "off" }
 end
 

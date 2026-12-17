@@ -1142,16 +1142,18 @@ STUB
 
 # --- omp -----------------------------------------------------------------------
 
-@test "omp on registers the provider without touching the default; off removes it" {
+@test "omp on registers the per-box provider without touching the default; off removes it" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
     run "$REPO/bin/jadebox" --box a omp
     [ "$status" -eq 0 ]
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    # the block key is per box: instabox-<box>, never the bare instabox
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    ! grep -qE '^  instabox:' "$HOME/.omp/agent/models.yml"
     grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
     # plain on never writes modelRoles.default: the user's value stays
     grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
-    ! grep -q 'instabox/org/model' "$HOME/.omp/agent/config.yml"
+    ! grep -q 'instabox-a/org/model' "$HOME/.omp/agent/config.yml"
     # comments and other keys survive
     grep -q '# my omp config' "$HOME/.omp/agent/config.yml"
     grep -q 'gemini-3.8-flash:high' "$HOME/.omp/agent/config.yml"
@@ -1164,25 +1166,25 @@ STUB
     [ "$status" -eq 0 ]
     # off never touched the default, so it is still the user's
     grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 0 ]
     grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
 }
 
-@test "omp on --default sets the default; off restores it" {
+@test "omp on --default sets the per-box default; off restores it" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
     run "$REPO/bin/jadebox" --box a omp --default
     [ "$status" -eq 0 ]
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
     grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
-    grep -q 'default: "instabox/org/model"' "$HOME/.omp/agent/config.yml"
+    grep -q 'default: "instabox-a/org/model"' "$HOME/.omp/agent/config.yml"
     run "$REPO/bin/jadebox" --box a status --json
     [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
     [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -eq 0 ]
     grep -q 'default: "google-antigravity/gemini-3.8-flash:medium"' "$HOME/.omp/agent/config.yml"
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 0 ]
     grep -q 'qwen4-35b-a3b-uncensored' "$HOME/.omp/agent/models.yml"
 }
 
@@ -1193,7 +1195,7 @@ STUB
     run "$REPO/bin/jadebox" --box a omp
     [ "$status" -eq 0 ]
     # repeat registration replaces the block, never duplicates it
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
     [ "$(grep -c 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml")" = 1 ]
     # the default was never ours to begin with
     grep -q 'default: google-antigravity/gemini-3.8-flash:medium' "$HOME/.omp/agent/config.yml"
@@ -1216,18 +1218,18 @@ STUB
     [ "$status" -eq 0 ]
     # The restored value carries quotes (yaml_str is JSON quoting); the seed had none.
     grep -q 'default: "google-antigravity/gemini-3.8-flash:medium"' "$HOME/.omp/agent/config.yml"
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 0 ]
 }
 
 @test "omp off keeps a default the user changed to something else" {
     seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
     seed_omp
     "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
-    sed -i '' 's|default: "instabox/org/model"|default: anthropic/claude|' "$HOME/.omp/agent/config.yml"
+    sed -i '' 's|default: "instabox-a/org/model"|default: anthropic/claude|' "$HOME/.omp/agent/config.yml"
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -eq 0 ]
     grep -q 'default: anthropic/claude' "$HOME/.omp/agent/config.yml"
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 0 ]
 }
 
 @test "omp off refuses while another role still references instabox" {
@@ -1248,7 +1250,7 @@ YML
     [ "$status" -ne 0 ]
     [[ "$output" == *"Change omp roles using instabox first."* ]]
     # the provider is still registered
-    [ "$(grep -c 'instabox:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
 }
 
 @test "omp on refuses when the provider block changed outside JadeBox" {
@@ -1263,9 +1265,12 @@ YML
     [ "$(jq -r '.providers.omp.state' <<<"$output")" = "error" ]
 }
 
-@test "omp on adopts a legacy cmd_omp block and consumes the old restore point" {
+@test "omp on adopts a legacy cmd_omp block for this box and consumes the old restore point" {
+    # The legacy plain `instabox` block belongs to box a (the legacy single-record state
+    # names it and the endpoint matches), so on adopts it: rename to instabox-a, keep the
+    # legacy restore point, and off still puts the user's default back.
     seed_box a rtx4090 "https://a.example.invalid/v1" "Qwen4-35B-A3B"
-    mkdir -p "$HOME/.omp/agent" "$HOME/.config/instabox-llm"
+    mkdir -p "$HOME/.omp/agent" "$HOME/.config/instabox-llm/providers"
     cat >"$HOME/.omp/agent/config.yml" <<'YML'
 modelRoles:
   default: instabox/Qwen4-35B-A3B
@@ -1273,7 +1278,7 @@ YML
     cat >"$HOME/.omp/agent/models.yml" <<'YML'
 providers:
   instabox:
-    baseUrl: https://old-box.example/v1
+    baseUrl: https://a.example.invalid/v1
     api: openai-completions
     apiKey: local
     compat:
@@ -1282,20 +1287,147 @@ providers:
       maxTokensField: max_tokens
     models:
       - id: Qwen4-35B-A3B
-        name: Qwen4-35B-A3B (jade on old-box, instabox RTX PRO 6000)
+        name: Qwen4-35B-A3B (strata on a, instabox RTX 4090)
         reasoning: true
-        contextWindow: 1048576
+        contextWindow: 262144
         maxTokens: 16384
         input: [text]
 YML
+    printf '{"box":"a","endpoint":"https://a.example.invalid/v1","model":"Qwen4-35B-A3B","sha256":"stale","previousDefault":null}\n' \
+        >"$HOME/.config/instabox-llm/providers/omp.json"
     printf 'google-legacy/default\n' >"$HOME/.config/instabox-llm/omp-previous-default"
     run "$REPO/bin/jadebox" --box a omp --default
     [ "$status" -eq 0 ]
+    # the block was renamed to the per-box key and re-registered with the live endpoint
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    ! grep -qE '^  instabox:' "$HOME/.omp/agent/models.yml"
     grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
     [ ! -f "$HOME/.config/instabox-llm/omp-previous-default" ]
+    # the state migrated to the per-box map
+    [ "$(jq -r '.boxes.a.box' "$HOME/.config/instabox-llm/providers/omp.json")" = "a" ]
     run "$REPO/bin/jadebox" --box a omp off
     [ "$status" -eq 0 ]
     grep -q 'default: "google-legacy/default"' "$HOME/.omp/agent/config.yml"
+}
+
+@test "omp on refuses to adopt a legacy block belonging to a different box" {
+    # The legacy block is for box b; box a's on must never take it over silently.
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    mkdir -p "$HOME/.config/instabox-llm/providers"
+    printf '{"box":"b","endpoint":"https://b.example.invalid/v1","model":"org/model","sha256":"stale"}\n' \
+        >"$HOME/.config/instabox-llm/providers/omp.json"
+    python3 - "$HOME/.omp/agent/models.yml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("providers:\n", "providers:\n  instabox:\n    baseUrl: https://b.example.invalid/v1\n    api: openai-completions\n    apiKey: local\n    compat:\n      supportsDeveloperRole: false\n      supportsReasoningEffort: true\n      maxTokensField: max_tokens\n    models:\n      - id: org/model\n        name: org/model (strata on b, instabox RTX 4090)\n        reasoning: true\n        contextWindow: 262144\n        maxTokens: 16384\n        input: [text]\n", 1)
+open(p, "w").write(s)
+PY
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Provider changed outside JadeBox"* ]]
+    # box b's block is untouched
+    grep -qE '^  instabox:' "$HOME/.omp/agent/models.yml"
+    ! grep -q 'instabox-a:' "$HOME/.omp/agent/models.yml"
+}
+
+# --- per-box providers (issue #8) ---
+
+@test "two boxes coexist as separate omp providers" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model-a"
+    seed_box b rtx5090 "https://b.example.invalid/v1" "org/model-b"
+    seed_omp
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -eq 0 ]
+    run "$REPO/bin/jadebox" --box b omp
+    [ "$status" -eq 0 ]
+    # both blocks exist, each with its own baseUrl and model
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'instabox-b:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    grep -q 'baseUrl: https://a.example.invalid/v1' "$HOME/.omp/agent/models.yml"
+    grep -q 'baseUrl: https://b.example.invalid/v1' "$HOME/.omp/agent/models.yml"
+    grep -q 'org/model-a' "$HOME/.omp/agent/models.yml"
+    grep -q 'org/model-b' "$HOME/.omp/agent/models.yml"
+    # plain on never made either the default
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = false ]
+    run "$REPO/bin/jadebox" --box b status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = false ]
+    # the state holds both records
+    [ "$(jq -r '.boxes | length' "$HOME/.config/instabox-llm/providers/omp.json")" = 2 ]
+}
+
+@test "--default on one box leaves the other registered and untouched" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model-a"
+    seed_box b rtx5090 "https://b.example.invalid/v1" "org/model-b"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box b omp --default
+    [ "$status" -eq 0 ]
+    # b is the default; a's block and registration are untouched
+    grep -q 'default: "instabox-b/org/model-b"' "$HOME/.omp/agent/config.yml"
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    [ "$(grep -c 'instabox-b:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = false ]
+    run "$REPO/bin/jadebox" --box b status --json
+    [ "$(jq -r '.providers.omp.ompDefault' <<<"$output")" = true ]
+}
+
+@test "off on one box removes only its block; the other stays registered" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model-a"
+    seed_box b rtx5090 "https://b.example.invalid/v1" "org/model-b"
+    seed_omp
+    "$REPO/bin/jadebox" --box a omp --default >/dev/null 2>&1
+    "$REPO/bin/jadebox" --box b omp >/dev/null 2>&1
+    run "$REPO/bin/jadebox" --box b omp off
+    [ "$status" -eq 0 ]
+    # b's block is gone; a's remains. The default still points at a (b never set it),
+    # so off b must not touch modelRoles.default at all.
+    [ "$(grep -c 'instabox-b:' "$HOME/.omp/agent/models.yml")" = 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    grep -q 'default: "instabox-a/org/model-a"' "$HOME/.omp/agent/config.yml"
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "on" ]
+    # only a's record remains
+    [ "$(jq -r '.boxes | length' "$HOME/.config/instabox-llm/providers/omp.json")" = 1 ]
+    [ "$(jq -r '.boxes.a.box' "$HOME/.config/instabox-llm/providers/omp.json")" = "a" ]
+}
+
+@test "legacy single-record state migrates to the per-box map on first access" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    mkdir -p "$HOME/.config/instabox-llm/providers"
+    # A legacy single record from the old cmd_omp, no "boxes" key.
+    printf '{"box":"a","endpoint":"https://a.example.invalid/v1","model":"org/model","sha256":"whatever","previousDefault":null,"createdRoles":false,"createdProviders":false,"createdFile":false}\n' \
+        >"$HOME/.config/instabox-llm/providers/omp.json"
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$status" -eq 0 ]
+    # status migrated the record into the map
+    [ "$(jq -r '.boxes.a.box' "$HOME/.config/instabox-llm/providers/omp.json")" = "a" ]
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "off" ]
+    run "$REPO/bin/jadebox" --box a omp
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'instabox-a:' "$HOME/.omp/agent/models.yml")" = 1 ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    # after off the map is empty, so the file is removed
+    [ ! -f "$HOME/.config/instabox-llm/providers/omp.json" ]
+}
+
+@test "status of a box with no omp registration reports off" {
+    seed_box a rtx4090 "https://a.example.invalid/v1" "org/model"
+    seed_omp
+    run "$REPO/bin/jadebox" --box a status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.providers.omp.state' <<<"$output")" = "off" ]
+    run "$REPO/bin/jadebox" --box a omp off
+    [ "$status" -eq 0 ]
+    [ ! -f "$HOME/.config/instabox-llm/providers/omp.json" ]
 }
 
 @test "omp without a config says to start omp once" {

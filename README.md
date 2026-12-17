@@ -55,8 +55,9 @@ CLI) to create, watch, use and delete those boxes.
   Models tab that sets the default model each new box serves, and a box tab that shows state, endpoint, speed and
   session cost, and starts, stops, creates and deletes the box. Sounds and a notification when it is ready.
 - **Cost guard**: the box powers itself off after 60 idle minutes (no requests, no GPU load, no SSH session).
-- **Agent hand-off**: one command adds it as a model in [omp](https://github.com/can1357/oh-my-pi) (`--default`
-  makes it the global default); one command prints a [pi](https://github.com/badlogic/pi) provider block.
+- **Agent hand-off**: one command registers the box as its own omp provider `instabox-<box>` so multiple boxes
+  coexist as selectable models (`--default` makes one the global default); one command prints a
+  [pi](https://github.com/badlogic/pi) provider block.
 
 ## Your flow, step by step
 

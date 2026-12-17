@@ -16,6 +16,15 @@ All notable changes to this project are documented here. The format follows
   token dies before starting the box; a delete-recommended failure warns on stderr but
   still proceeds); JadeBar shows the recommendation on the failed box row and in the
   attention notification instead of the raw setup line.
+- omp providers are now per box: `jadebox omp` registers `instabox-<box>` (e.g.
+  `instabox-jade-5090`) with its own baseUrl and model entry, so several boxes coexist
+  as selectable models in omp instead of replacing each other. `omp off` removes only
+  that box's block. The per-box state (`~/.config/instabox-llm/providers/omp.json` →
+  `{"boxes": {...}}`) migrates the legacy single record on first use, and a legacy
+  plain `instabox` block is adopted (renamed) only when it is exactly the current
+  box's; a different box's block is never touched. `--default` points
+  `modelRoles.default` at `instabox-<box>/<model>`; `off` restores it only when it is
+  still ours.
 - JadeBar: the omp switch's help copy matches the new registration semantics
   ("Add to omp as a selectable model" / "Registered · default unchanged"), and a
   star button next to the switch runs `jadebox omp --default` to make the
