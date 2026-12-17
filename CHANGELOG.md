@@ -77,6 +77,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- README: dropped the stray `# CI smoke test` heading accidentally appended to the
+  license line by the CI smoke-test commit (8711950, PR #3). (`1ae6486`, 2026-12-17)
 - `jadebox omp` (plain, without `--default`) no longer erases the restore point an
   earlier `omp --default` recorded: re-registering the same box kept `previousDefault`,
   so `omp off` still puts the user's global default back instead of dropping the
