@@ -1091,9 +1091,9 @@ cmd_omp() {
         local state; state=$(jq -r '.state // empty' <<<"$out")
         [ "$state" = on ] || { printf '%s\n' "$out" >&2; return 1; }
         if [ "$setdef" = 1 ]; then
-            say "omp default is now instabox/$MODEL_ID at $ep (jadebox omp off restores it)"
+            say "omp default is now instabox-$BOX_NAME/$MODEL_ID at $ep (jadebox omp off restores it)"
         else
-            say "omp can now select instabox/$MODEL_ID at $ep (add --default to make it the global default; jadebox omp off removes it)"
+            say "omp can now select instabox-$BOX_NAME/$MODEL_ID at $ep (add --default to make it the global default; jadebox omp off removes it)"
         fi
         return 0
     fi
@@ -1142,7 +1142,7 @@ usage: jadebox [--box NAME] <command>     (default box: jadebox use NAME, else t
   ssh [cmd]          SSH over the tailnet (falls back to instabox ssh)
   endpoint           print the OpenAI-compatible base URL
   pi-config          print a pi provider block for ~/.pi/agent/models.json
-  omp [on|off] [--default]  add this box's model to omp (off: remove it); --default also makes it omp's global default, off restores the old one
+  omp [on|off] [--default]  register this box as its own omp provider instabox-<box> (boxes coexist; off removes only this one); --default also makes it omp's global default, off restores the old one
   openbot [on|off]   add this box to OpenBot's custom providers (off: remove it; quit OpenBot first)
   diag               write a debug report (Mac log, instabox logs, box logs) and print its path
 log of every action: ~/.config/instabox-llm/logs/jadebox.log

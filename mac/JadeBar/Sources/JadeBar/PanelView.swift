@@ -663,7 +663,7 @@ struct PanelView: View {
                         model.setProviderAsDefault(client)
                     }
                     .disabled(busy)
-                    .help("Make instabox/\(model.status?.model ?? "") the omp default")
+                    .help("Make instabox-\(s?.box ?? "")/\(model.status?.model ?? "") the omp default")
                     .accessibilityLabel("Make this box the omp default")
                 }
             }
