@@ -1017,13 +1017,18 @@ sec uname; uname -a; uptime
 sec nvidia-smi; nvidia-smi 2>&1
 sec memory and disk; free -g; df -h / /data
 sec bootstrap.log; tail -n 300 ~/.jadebox/bootstrap.log 2>&1
-for s in jade strata-instabox jadebox-idle-stop.timer; do
-    sec "systemctl $s"; systemctl status "$s" --no-pager -n 0 2>&1
-    sec "journal $s"; journalctl -u "$s" -n 150 --no-pager -o short-iso 2>&1
-done
-sec idle stop; journalctl -t jadebox -n 20 --no-pager -o short-iso 2>&1
-if [ -x /usr/local/lib/jadebox/services.sh ]; then
-    sec services; sudo /usr/local/lib/jadebox/services.sh status
+if [ -d /run/systemd/system ]; then
+    for s in jade strata-instabox jadebox-idle-stop.timer; do
+        sec "systemctl $s"; systemctl status "$s" --no-pager -n 0 2>&1
+        sec "journal $s"; journalctl -u "$s" -n 150 --no-pager -o short-iso 2>&1
+    done
+    sec idle stop; journalctl -t jadebox -n 20 --no-pager -o short-iso 2>&1
+fi
+# gVisor boxes (no systemd) run box/services.sh instead of systemd units; capture its status
+# and the per-service logs it writes (issue #12: they are the only service logs a failed
+# setup leaves on such a box). bootstrap.log and the health check below run on both families.
+if [ ! -d /run/systemd/system ] && [ -x /usr/local/lib/jadebox/services.sh ]; then
+    sec services.sh status; sudo /usr/local/lib/jadebox/services.sh status 2>&1
     for f in ~/.jadebox/logs/*.log; do [ -f "$f" ] && { sec "$f"; tail -n 150 "$f"; }; done
 fi
 sec health; curl -sS -m 5 "http://127.0.0.1:$PORT/health"; echo; curl -sS -m 5 "http://127.0.0.1:$PORT/v1/models"; echo
