@@ -77,6 +77,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `jadebox diag` no longer misses the service logs on gVisor boxes (issue #12 partial):
+  the in-box capture runs `sudo /usr/local/lib/jadebox/services.sh status` plus a tail of
+  each `~/.jadebox/logs/*.log` when `/run/systemd/system` is absent — the per-service logs
+  box/services.sh writes are the only ones a failed setup leaves on a box without systemd.
+  The systemd-family capture (systemctl status, journalctl, idle-stop) is unchanged;
+  bootstrap.log and the health check run on both families. (`c0ec8a2`, 2026-12-17)
 - `jadebox omp` (plain, without `--default`) no longer erases the restore point an
   earlier `omp --default` recorded: re-registering the same box kept `previousDefault`,
   so `omp off` still puts the user's global default back instead of dropping the
