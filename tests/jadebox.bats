@@ -281,6 +281,30 @@ teardown() {
     [[ "$output" == *"Save a Hugging Face token"* ]]
 }
 
+@test "resume of an hf-token-failed box with no token dies before starting it" {
+    # failedStep=hf-token: the recorded failure is the credential itself; with no token saved
+    # the resume must die at the preflight, never spend queue time on the box.
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","useHfToken":true,"phase":"failed","failedStep":"hf-token"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo resume
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Save a Hugging Face token"* ]]
+    # The box was never started: the stub records no start for live-demo.
+    [ ! -f "$HOME/.stub-instabox/state" ]
+}
+
+@test "resume of a delete-recommended box warns on stderr but still proceeds" {
+    # base-setup is a delete-recommended failure: resume is allowed, but the user is warned
+    # that a blind retry usually fails again.
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"failed","failedStep":"base-setup"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo resume
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"failedStep=base-setup"* ]]
+    [[ "$output" == *"blind retry"* ]]
+    [[ "$output" == *"delete --yes"* ]]
+}
+
 # --- status -------------------------------------------------------------------
 
 @test "status of an unknown box reports absent with the derived model" {
@@ -305,6 +329,51 @@ teardown() {
     [ "$(jq -r .gpu <<<"$output")" = "rtx4090" ]
     [ "$(jq -r .runtime <<<"$output")" = "strata" ]
     [ "$(jq -r .model <<<"$output")" = "qwen4-35b-a3b-balanced" ]
+}
+
+# --- recovery guidance (issue #14) ----------------------------------------------
+
+@test "status of an hf-token-failed box recommends resume with the reason" {
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"failed","failedStep":"hf-token"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .phase <<<"$output")" = "error" ]
+    [ "$(jq -r .failedStep <<<"$output")" = "hf-token" ]
+    [ "$(jq -r .recovery.action <<<"$output")" = "resume" ]
+    [[ "$(jq -r .recovery.reason <<<"$output")" == *"Hugging Face token"* ]]
+    # The text output carries the same recommendation on one line.
+    run "$REPO/bin/jadebox" --box live-demo status
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"recovery  resume"* ]]
+    [[ "$output" == *"failedStep: hf-token"* ]]
+}
+
+@test "status of a base-setup-failed box recommends delete" {
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"failed","failedStep":"base-setup"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .recovery.action <<<"$output")" = "delete" ]
+    [[ "$(jq -r .recovery.reason <<<"$output")" == *"half-configured"* ]]
+}
+
+@test "an unknown failedStep in a failed state recommends delete (conservative)" {
+    mkdir -p "$HOME/.config/instabox-llm"
+    printf '{"gpu":"rtx4090","runtime":"strata","phase":"failed"}\n' >"$HOME/.config/instabox-llm/live-demo.json"
+    run "$REPO/bin/jadebox" --box live-demo status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .phase <<<"$output")" = "error" ]
+    [ "$(jq -r .failedStep <<<"$output")" = "null" ]
+    [ "$(jq -r .recovery.action <<<"$output")" = "delete" ]
+    [[ "$(jq -r .recovery.reason <<<"$output")" == *"unknown"* ]]
+}
+
+@test "a healthy running box carries no recovery guidance" {
+    run "$REPO/bin/jadebox" --box live-1 status --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .failedStep <<<"$output")" = "null" ]
+    [ "$(jq -r .recovery <<<"$output")" = "null" ]
 }
 
 # --- create -------------------------------------------------------------------

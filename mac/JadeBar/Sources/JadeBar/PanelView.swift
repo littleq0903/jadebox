@@ -463,6 +463,11 @@ struct PanelView: View {
         if let line = model.busyLine ?? (phase.isTransitional && phase != .queued ? s?.setupLine : nil) {
             return line
         }
+        // A failed setup: the recommended action and why, instead of the raw failure text.
+        if phase == .error, let rec = s?.recovery {
+            let step = s?.failedStep.map { " (\($0))" } ?? ""
+            return "\(rec.action ?? "retry"): \(rec.reason ?? "Setup failed")\(step)"
+        }
         let gpu = s?.gpuTitle ?? (s?.gpu ?? "rtx5090").replacingOccurrences(of: "rtx", with: "RTX ")
         let tail: String
         switch phase {

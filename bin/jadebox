@@ -46,6 +46,31 @@ log_actions() {
 die() { echo "jadebox: $*" >&2; exit 1; }
 say() { echo "==> $*" >&2; }
 
+# Records why a box's setup failed: a short stable id plus a UTC timestamp, so `status` and
+# JadeBar can recommend an action without the user reading logs. Ids: queue-timeout,
+# base-setup, tailscale-up, setup-job-start, hf-token, bootstrap-failed (generic).
+mark_failed() { # failedStep
+    state_set phase failed
+    state_set failedStep "$1"
+    state_set failedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# The recommended action for a failed setup, and why. Resume reruns the whole bootstrap
+# (idempotent), but only the credential and tailnet failures are retried reliably; a
+# half-configured box is better recreated. One small mapping so the tests, the CLI text
+# output and JadeBar all share it. Prints "action<TAB>reason".
+recovery_recommendation() { # failedStep
+    case "${1:-}" in
+        hf-token)      printf 'resume\tthe Hugging Face token is missing or expired; resume re-checks it\n' ;;
+        tailscale-up)  printf 'resume\tthe tailnet join failed; retrying usually fixes it\n' ;;
+        queue-timeout) printf 'resume\tno GPU was free in time; resume rejoins the queue\n' ;;
+        base-setup)    printf 'delete\tbase setup failed; the box is half-configured, recreate is faster than a blind retry\n' ;;
+        setup-job-start) printf 'delete\tthe setup job never started; the box is half-configured, recreate is faster\n' ;;
+        bootstrap-failed) printf 'delete\tthe bootstrap failed; the box is half-configured, recreate is faster than a blind retry\n' ;;
+        *)             printf 'delete\tthe failing step is unknown; recreate is faster than a blind retry\n' ;;
+    esac
+}
+
 state_get() { [ -f "$STATE" ] && jq -r --arg k "$1" '.[$k] // empty' "$STATE" 2>/dev/null; }
 state_set() { # key value
     local cur='{}'
@@ -472,7 +497,7 @@ cmd_create() {
         --auto-suspend 0 --queue-timeout "$GPU_QUEUE_TIMEOUT" --meta app=instabox-llm >&2 || {
             # the box may still be in line or booting (create was interrupted): leave it to `jadebox resume`
             box_json >/dev/null && die "create of $BOX_NAME interrupted: jadebox --box $BOX_NAME resume"
-            state_set phase failed; die "create failed"
+            mark_failed bootstrap-failed; die "create failed"
         }
     provision
 }
@@ -481,14 +506,31 @@ cmd_create() {
 cmd_resume() {
     box_json >/dev/null || die "$BOX_NAME does not exist"
     provisioning && die "setup of $BOX_NAME is already running"
-    # The box keeps the create's token choice, and the credential must still be there before we start it.
+    # Recovery preflight: check the recorded failure is actually retryable before spending
+    # more queue time. Only the credential/tailnet failures are retried reliably; anything
+    # else warns that a blind retry usually fails again, but resume is still allowed.
+    local fstep; fstep=$(state_get failedStep)
+    case "$fstep" in
+        hf-token)
+            # The box keeps the create's token choice, and the credential must still be there.
+            if [ "$(state_get useHfToken)" = true ]; then
+                hf_token_exists || die "Save a Hugging Face token in Models, then retry."
+            fi ;;
+        base-setup)
+            # The box must still exist and be startable; a gone box means recreate.
+            [ "$(box_json | jq -r '.state // empty')" != "" ] ||
+                die "$BOX_NAME is gone; recreate it with jadebox create"
+            say "failedStep=$fstep: a blind retry usually fails again; consider jadebox delete --yes and recreate" ;;
+        setup-job-start|bootstrap-failed)
+            say "failedStep=$fstep: a blind retry usually fails again; consider jadebox delete --yes and recreate" ;;
+    esac
     if [ "$(state_get useHfToken)" = true ]; then
         hf_token_exists || die "Save a Hugging Face token in Models, then retry."
     fi
     state_set createPid $$
     if [ "$(box_json | jq -r '.queue.state // empty')" = queued ]; then
         say "$BOX_NAME is waiting in line for a GPU"
-        instabox wait "$BOX_NAME" >&2 || { state_set phase failed; die "no GPU before the queue timed out"; }
+        instabox wait "$BOX_NAME" >&2 || { mark_failed queue-timeout; die "no GPU before the queue timed out"; }
     fi
     [ "$(box_json | jq -r .state)" = running ] || instabox start "$BOX_NAME" >&2 || die "could not start $BOX_NAME"
     provision
@@ -551,7 +593,7 @@ provision() {
     state_set phase base
     say "base setup: packages, SSH key, Tailscale$([ "$RUNTIME" = jade ] && echo ', CUDA 13')"
     instabox ssh "$BOX_NAME" -- 'bash ~/jadebox/bootstrap.sh base' >&2 ||
-        { state_set phase failed; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
+        { mark_failed base-setup; die "base setup failed (jadebox ssh, then bash ~/jadebox/bootstrap.sh base)"; }
 
     # Record which hostname the box actually joined under: a name that already exists on the
     # tailnet makes Tailscale add a -1/-2 suffix, and every later read (ssh, status, delete)
@@ -559,7 +601,7 @@ provision() {
     ts_sync_hostname
     if ts_running; then say "$TS_HOSTNAME is already on the tailnet"; else
         say "joining tailnet as $TS_HOSTNAME"
-        tailscale_up || { state_set phase failed; die "tailscale up failed"; }
+        tailscale_up || { mark_failed tailscale-up; die "tailscale up failed"; }
         ts_sync_hostname
     fi
 
@@ -600,7 +642,7 @@ provision() {
             instabox exec "$BOX_NAME" --timeout 20 -- \
                 "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true
         fi
-        state_set phase failed
+        mark_failed setup-job-start
         state_set createPid ""
         die "could not start the setup job"
     }
@@ -609,7 +651,7 @@ provision() {
         hf_fifo_write "$hfdir" || {
             instabox exec "$BOX_NAME" --timeout 20 -- \
                 "rm -f '$hfdir/input' 2>/dev/null; rmdir '$hfdir' 2>/dev/null" >/dev/null 2>&1 || true
-            state_set phase failed
+            mark_failed hf-token
             state_set createPid ""
             die "Strata token delivery failed. Retry with jadebox resume."
         }
@@ -672,6 +714,8 @@ forget_box() {
 # Stops waiting in line for a GPU. A queued create is deleted; a queued start stays stopped with its disks.
 cmd_cancel() {
     local entry id kind pid
+    # Leaving the queue clears any recorded failure: the box goes back to a clean slate.
+    [ -f "$STATE" ] && { state_set failedStep ""; state_set failedAt ""; }
     entry=$(instabox gpu queue --json 2>/dev/null |
         jq -c --arg n "$BOX_NAME" '[.entries[] | select(.machineName == $n and .state == "queued")][0] // empty')
     [ -n "$entry" ] || die "$BOX_NAME is not waiting for a GPU"
@@ -791,8 +835,8 @@ setup_status() {
     SETUP_LINE=$(instabox jobs logs "$BOX_NAME" "$job" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1)
     case "$st" in
         running|"") SETUP=running ;;
-        "exited(0)") state_set phase ready; SETUP="done" ;;
-        *) state_set phase failed; SETUP=failed ;;
+        "exited(0)") state_set phase ready; SETUP="done"; state_set failedStep ""; state_set failedAt "" ;;
+        *) mark_failed bootstrap-failed; SETUP=failed ;;
     esac
 }
 
@@ -847,7 +891,12 @@ cmd_status() {
     local phase
     case "$st" in
         absent) phase=absent ;;
-        stopped|suspended|paused) if [ "$queue" = queued ]; then phase=queued; else phase=stopped; fi ;;
+        stopped|suspended|paused)
+            # A recorded setup failure outranks the powered-off state: the box is stopped
+            # *because* its setup failed, and the user needs the recovery guidance.
+            if [ "$(state_get phase)" = failed ]; then phase=error
+            elif [ "$queue" = queued ]; then phase=queued
+            else phase=stopped; fi ;;
         running)
             if [ "$setup" = running ]; then phase=setup
             elif [ "$setup" = failed ]; then phase=error
@@ -869,6 +918,18 @@ cmd_status() {
     jq -e 'has("omp") and has("openbot")' >/dev/null 2>&1 <<<"$providers_json" ||
         providers_json='{"omp":{"state":"error"},"openbot":{"state":"error"}}'
 
+    # Recovery guidance for a failed setup: the recorded failing step plus the recommended
+    # action (resume vs delete). Null unless the box is in an error/failed phase.
+    local fstep rec_action rec_reason rec_json="null"
+    fstep=$(state_get failedStep)
+    case "$phase" in
+        error|failed)
+            local rec; rec=$(recovery_recommendation "$fstep")
+            rec_action=${rec%%$'\t'*}
+            rec_reason=${rec#*$'\t'}
+            rec_json=$(jq -n --arg a "$rec_action" --arg r "$rec_reason" '{action: $a, reason: $r}') ;;
+    esac
+
     local out
     out=$(jq -n \
         --arg box "$BOX_NAME" --arg state "$st" --arg phase "$phase" --arg gpu "$GPU" \
@@ -877,7 +938,8 @@ cmd_status() {
         --arg tokens "${m_tok:-}" --arg dtps "${m_dtps:-}" --arg ptps "${m_ptps:-}" --arg queue "${m_q:-}" \
         --arg sshHost "$TS_HOSTNAME" --arg sshUser "$guest" --arg oom "$oom" \
         --arg tsKey "$(key_kind)" --arg qpos "$qpos" --argjson providers "$providers_json" \
-        --arg gpuTitle "$GPU_TITLE" --argjson stalled "$stalled" '
+        --arg gpuTitle "$GPU_TITLE" --argjson stalled "$stalled" \
+        --arg failedStep "$fstep" --argjson recovery "$rec_json" '
         def num: if . == "" then null else tonumber end;
         def started: ($runStartedAt | sub("\\.[0-9]+"; "") | fromdateiso8601);
         {box: $box, state: $state, phase: $phase, gpu: $gpu, model: $model, runtime: $runtime,
@@ -889,12 +951,15 @@ cmd_status() {
          completionTokens: ($tokens | num), lastDecodeTps: ($dtps | num), lastPrefillTps: ($ptps | num),
          queue: ($queue | num), sshHost: $sshHost, sshUser: (if $sshUser == "" then null else $sshUser end),
          oomKills: ($oom | num), tsKey: $tsKey, providers: $providers, queuePosition: ($qpos | num),
-         gpuTitle: $gpuTitle, setupStalled: $stalled}')
+         gpuTitle: $gpuTitle, setupStalled: $stalled,
+         failedStep: (if $failedStep == "" then null else $failedStep end),
+         recovery: $recovery}')
     if [ $json = 1 ]; then printf '%s\n' "$out"; else
         jq -r '"\(.box)  \(.phase) (\(.state))",
                (if .endpoint then "endpoint  \(.endpoint)\nmodel     \(.model)  ctx \(.contextTokens)" else empty end),
                (if .uptimeSeconds then "uptime    \(.uptimeSeconds / 60 | floor) min  ~$\(.sessionCostUSD)" else empty end),
-               (if .setupLine then "setup     \(.setupLine)" else empty end)' <<<"$out"
+               (if .setupLine then "setup     \(.setupLine)" else empty end),
+               (if .recovery then "recovery  \(.recovery.action) — \(.recovery.reason)\(if .failedStep then " (failedStep: \(.failedStep))" else empty end)" else empty end)' <<<"$out"
     fi
 }
 
